@@ -518,8 +518,8 @@ export class Renderer {
   // Beside the slot: what double tapping would do, and the meter of the special with what sets that off.
   belt(b, i, match) {
     const { k, deck } = this, slot = i ^ this.side, off = this.wells[slot].x - this.home, x = deck.left + deck.h + 10 * k + off, w = this.meterWidth(), mine = this.own(i), over = match.winner !== null;
-    if (b.ability) { meter(this, b, this.stage.chars[slot], x, deck.y + deck.h - 35 * k, w, 34 * k, mine && !over ? this.specialKey || 'tap!' : 'ready!'); gain(this, b, i, this.wells[slot]); }
-    const look = b.held !== null && !over && POWER_LOOK[b.held]; if (look) this.label(mine ? `${look.name}: ${this.powerKey || 'double tap'}` : look.name, x, deck.y + 8 * k, Math.min(14 * k, w / (look.name.length + 12) * 1.75), look.color, 'left');
+    if (b.ability) { meter(this, b, this.stage.chars[slot], x, deck.y + deck.h - 35 * k, w, 34 * k, mine && !over ? this.specialKey || (this.wide ? 'click!' : 'tap!') : 'ready!'); gain(this, b, i, this.wells[slot]); }
+    const look = b.held !== null && !over && POWER_LOOK[b.held]; if (look) this.label(mine ? `${look.name}: ${this.powerKey || (this.wide ? 'double click' : 'double tap')}` : look.name, x, deck.y + 8 * k, Math.min(14 * k, w / (look.name.length + 12) * 1.75), look.color, 'left');
   }
   // The row on top: the clock, and how the other side is doing, which is you while you peek.
   top(match, info) {

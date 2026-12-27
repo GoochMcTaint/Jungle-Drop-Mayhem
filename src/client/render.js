@@ -122,7 +122,7 @@ export class Renderer {
     const { k, s, deck } = this, { h: b } = deck;
     this.hudAt = this.hud.map((q) => q.x);
     for (const [name, v] of Object.entries({ '--k': k, '--deck': `${deck.y}px`, '--deck-right': `${W - deck.right}px`, '--button': `${b}px`, '--cast-left': `${deck.left + b + 10 * k}px`, '--cast-width': `${this.meterWidth()}px`, '--bar-top': `${this.bar.top}px`, '--bar-left': `${this.bar.left}px` })) root.setProperty(name, v);
-    this.sprites = new Sprites(s * dpr);
+    this.sprites = new Sprites(s * dpr); this.vineArt = null;
     this.scene = this.paintScene(W, H, dpr);
   }
 
@@ -178,6 +178,9 @@ export class Renderer {
     if (stroke) { g.strokeStyle = stroke; g.lineWidth = size * 3 / 14; g.lineJoin = 'miter'; g.miterLimit = 2; g.strokeText(text, x, y); }
     g.fillStyle = fill; g.fillText(text, x, y);
   }
+
+  // Tutorial: the board as it was fades away over the new one.
+  dissolve() { const w = this.wells[0], d = this.dpr, c = document.createElement('canvas'); c.width = Math.ceil(this.s * COLS * d); c.height = Math.ceil(this.s * this.rows * d); c.getContext('2d').drawImage(this.canvas, -Math.round(w.x * d), -Math.round(w.y * d)); this.old = { c, at: performance.now() }; }
 
   // Turn engine events into short decorative effects. They never pause the game.
   collect(match) {
@@ -287,6 +290,7 @@ export class Renderer {
       }
     }
     this.wreck.forEach((q, i) => { if (q && seen(i)) this.tumble(q.grid, q.rise, i, q.t / 60, 0.06, 1.15); }); // an overflowed stack, falling over the new one
+    if (this.old) { const q = (now - this.old.at) / 450; if (q >= 1 || this.calm) this.old = null; else { g.globalAlpha = 1 - q * q * (3 - 2 * q); g.drawImage(this.old.c, a.x, a.y, this.old.c.width / this.dpr, this.old.c.height / this.dpr); g.globalAlpha = 1; } }
     if (this.gesture) this.coachHand();
     if (match.winner !== null) this.finale(match, info);
     // 3, 2, 1, Go!
@@ -676,6 +680,25 @@ export class Renderer {
     if (!o.fade) this.label(String(o.left), cx, cy - s * 0.85, Math.max(11, s * 0.42), '#ffffff'); // blocks it can still break
   }
 
+  // One row of vines. Painted once: curves are slow to draw on a phone, and there can be many rows of them.
+  paintVine() {
+    const s = this.s, bw = s * COLS, c = document.createElement('canvas'), g = c.getContext('2d'); c.width = Math.ceil(bw * this.dpr); c.height = Math.ceil(s * 2 * this.dpr); g.scale(this.dpr, this.dpr);
+    const at = (x, side) => s + Math.sin(x / s * 1.7 + side * Math.PI) * s * 0.36, [dark, body, lite] = ['#123f17', '#3f9a34', '#9bea66'];
+    for (const side of [0, 1]) {
+      for (const [color, width] of [[dark, 0.34], [body, 0.22], [lite, 0.07]]) {
+        g.strokeStyle = color; g.lineWidth = s * width; g.lineCap = g.lineJoin = 'round'; g.beginPath();
+        for (let n = -2; n <= COLS * 5 + 2; n++) g.lineTo(n * s * 0.2, at(n * s * 0.2, side) - (width < 0.1 ? s * 0.05 : 0));
+        g.stroke();
+      }
+      for (let n = side; 0.45 + side * 0.9 + (n - side) * 1.8 < COLS; n++) {
+        const x = s * (0.45 + side * 0.9 + (n - side) * 1.8);
+        g.save(); g.translate(x, at(x, side)); g.rotate((n % 2 ? 1 : -1) * 1.1);
+        g.fillStyle = dark; g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(s * 0.35, -s * 0.42, s * 0.84, 0); g.quadraticCurveTo(s * 0.35, s * 0.42, 0, 0); g.fill();
+        g.fillStyle = lite; g.beginPath(); g.moveTo(s * 0.08, 0); g.quadraticCurveTo(s * 0.36, -s * 0.29, s * 0.72, 0); g.quadraticCurveTo(s * 0.36, s * 0.08, s * 0.08, 0); g.fill(); g.restore();
+      }
+    }
+    return c;
+  }
   // Thorny vines wound along a tied-up row. They creep across, hold until cut, and shake when tugged.
   vines(b, i, w, py) {
     const g = this.g, s = this.s, bw = s * COLS;
@@ -685,23 +708,9 @@ export class Renderer {
       const key = `${i}:${k.v}`;
       if (!this.vineAge.has(key)) this.vineAge.set(key, this.age);
       const grow = this.calm ? 1 : Math.min(1, (this.age - this.vineAge.get(key)) / 26), tug = this.tug[i] && this.tugY[i] === y ? this.tug[i] : 0;
-      const top = py(y + (k.s === FALL ? k.t / C.FALL_TICKS : 0)), mid = top + s / 2 + (this.calm ? 0 : Math.sin(tug * 1.6) * tug * s * 0.02), end = w.x + bw * grow;
+      const top = py(y + (k.s === FALL ? k.t / C.FALL_TICKS : 0)), mid = top + s / 2 + (this.calm ? 0 : Math.sin(tug * 1.6) * tug * s * 0.02);
       g.fillStyle = tug ? '#d9371f88' : '#0c2a1050'; g.fillRect(w.x, top, bw * grow, s);
-      const at = (x, side) => mid + Math.sin((x - w.x) / s * 1.7 + side * Math.PI) * s * 0.36;
-      const [dark, body, lite] = ['#123f17', '#3f9a34', '#9bea66'];
-      for (const side of [0, 1]) {
-        for (const [color, width] of [[dark, 0.34], [body, 0.22], [lite, 0.07]]) {
-          g.strokeStyle = color; g.lineWidth = s * width; g.lineCap = g.lineJoin = 'round'; g.beginPath();
-          for (let x = w.x - s * 0.3; x <= end + s * 0.3; x += s * 0.2) g.lineTo(x, at(x, side) - (width < 0.1 ? s * 0.05 : 0));
-          g.stroke();
-        }
-        for (let x = w.x + s * (0.45 + side * 0.9), n = side; x < end; x += s * 1.8, n++) {
-          const up = n % 2 ? 1 : -1, sway = this.calm ? 0 : Math.sin(this.age * 0.08 + n * 2) * 0.2;
-          g.save(); g.translate(x, at(x, side)); g.rotate(up * 1.1 + sway);
-          g.fillStyle = dark; g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(s * 0.35, -s * 0.42, s * 0.84, 0); g.quadraticCurveTo(s * 0.35, s * 0.42, 0, 0); g.fill();
-          g.fillStyle = lite; g.beginPath(); g.moveTo(s * 0.08, 0); g.quadraticCurveTo(s * 0.36, -s * 0.29, s * 0.72, 0); g.quadraticCurveTo(s * 0.36, s * 0.08, s * 0.08, 0); g.fill(); g.restore();
-        }
-      }
+      const art = this.vineArt ||= this.paintVine(), wide = art.width / this.dpr * grow; g.drawImage(art, 0, 0, art.width * grow, art.height, w.x, mid - s, wide, s * 2);
     });
   }
 

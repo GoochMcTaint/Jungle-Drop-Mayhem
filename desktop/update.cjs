@@ -1,10 +1,10 @@
-// Updates the Steam Deck / Linux AppImage from this project's GitHub releases.
+// Updates the game from this project's GitHub releases: the Steam Deck / Linux AppImage in place, Windows through its installer.
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 
 const LATEST = 'https://api.github.com/repos/GoochMcTaint/Jungle-Drop-Mayhem/releases/latest';
-const FILE = 'Jungle-Drop-Mayhem.AppImage'; // its name in every release, see .github/workflows/build.yml
+const FILE = { linux: 'Jungle-Drop-Mayhem.AppImage', win32: 'Jungle-Drop-Mayhem-Setup.exe' }; // their names in every release, see .github/workflows/build.yml
 
 const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
 
@@ -16,9 +16,9 @@ async function get(url, accept, fetch = globalThis.fetch) {
 }
 
 // Returns null when this is the newest version, or what download() needs.
-async function check(current, fetch) {
+async function check(current, fetch, system = process.platform) {
   const r = await (await get(LATEST, 'application/vnd.github+json', fetch)).json();
-  const version = String(r.tag_name).replace(/^v/, ''), a = r.assets?.find((k) => k.name === FILE);
+  const version = String(r.tag_name).replace(/^v/, ''), a = r.assets?.find((k) => k.name === FILE[system]);
   if (!/^\d+\.\d+\.\d+$/.test(version) || !newer(version, current)) return null;
   if (!a?.digest?.startsWith('sha256:')) throw new Error('The new version is still being prepared. Try again in a few minutes.');
   return { version, url: a.url, size: a.size, sha256: a.digest.slice(7) };

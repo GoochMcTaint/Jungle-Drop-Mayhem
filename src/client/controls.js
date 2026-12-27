@@ -120,18 +120,34 @@ export function controls(ctx) {
 }
 
 // The button in Options that brings the Steam Deck / Linux app up to date: check, download, restart.
+// The Android app: the page asks GitHub for the version, and the app fetches the file and hands it to the phone's installer (MainActivity.java).
+// Its versions are named by the commits of the download repository, "Jungle Drop Mayhem 0.22.0".
+const APK = 'https://api.github.com/repos/GoochMcTaint/Drop-Rumble-Download/';
+export async function newApk(current, fetch = globalThis.fetch) {
+  let r; try { r = await Promise.all(['commits?path=Drop-Rumble.apk&per_page=1', 'contents/Drop-Rumble.apk'].map((q) => fetch(APK + q, { cache: 'no-store' }))); } catch { return { error: 'Could not reach GitHub. Check your internet connection.' }; }
+  if (r.some((q) => !q.ok)) return { error: 'GitHub is not answering right now. Try again later.' };
+  const [[last], { size }] = await Promise.all(r.map((q) => q.json())), version = /(\d+)\.(\d+)\.(\d+)/.exec(last?.commit.message), n = (v) => +v[1] * 1e6 + +v[2] * 1e3 + +v[3];
+  return version && n(version) > n(/(\d+)\.(\d+)\.(\d+)/.exec(current)) ? { version: version[0], size } : {};
+}
+function phoneUpdates(current) {
+  if (!globalThis.Droid) return null;
+  let progress = () => {}, done = null;
+  globalThis.droidUpdate = (percent, error) => { if (percent < 0) done?.({ error }); else if (percent > 100) done?.({}); else progress(percent); };
+  return { check: () => newApk(current), get: () => new Promise((ok) => { done = ok; Droid.update(); }), onProgress: (f) => { progress = f; } };
+}
 export function updater($, fit) {
-  const updates = globalThis.desktop?.update; if (!updates) return;
+  const updates = globalThis.desktop?.update || phoneUpdates($('version').textContent); if (!updates) return;
   const step = (note, text, next) => { $('updateNote').textContent = note; $('update').textContent = text; $('update').disabled = !next; $('update').onclick = next; fit(); if (next && document.activeElement === document.body) $('update').focus({ preventScroll: true }); };
   const check = async () => {
     step('Asking GitHub', 'Checking', null); const r = await updates.check();
     if (r.error) return step(r.error, 'Check again', check);
     if (!r.version) return step('You have the newest version.', 'Check again', check);
-    step(`Version ${r.version} is out. Your progress is kept.`, `Update (${Math.round(r.size / 1e6)} MB)`, fetchIt);
+    step(`Version ${r.version} is out. Your progress is kept.`, `Update (${r.size < 1e6 ? `${Math.round(r.size / 1e3)} KB` : `${Math.round(r.size / 1e6)} MB`})`, fetchIt);
   };
   const fetchIt = async () => {
     step('Downloading. You can keep playing.', '0%', null); const r = await updates.get();
-    if (r.error) return step(r.error, 'Try again', check); step('The update is ready.', 'Restart now', () => updates.restart());
+    if (r.error) return step(r.error, 'Try again', check);
+    if (updates.restart) step('The update is ready.', 'Restart now', () => updates.restart()); else step('Say yes when your phone asks to install it.', 'Check again', check);
   };
   updates.onProgress((p) => { $('update').textContent = `${p}%`; });
   $('updates').hidden = false; step('', 'Check for updates', check);

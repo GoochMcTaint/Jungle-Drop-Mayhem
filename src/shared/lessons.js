@@ -14,7 +14,8 @@ const UNDER = ['GBRGYB', 'BYGBRG', 'YGRYBY'];
 // do:    the game runs; `target` is marked and is the only place a swap counts; `done` ends the step.
 // watch: the game runs with no input until `done`. look: the view goes to the coach's board meanwhile.
 // keys, wide: other words for whoever plays with keys or a controller, or with a mouse beside both boards. {swap} is the button for it.
-// show: what the player should reach for: 'tap' plays a double tap, 'special' lights up its bar, 'buttons' the arrow and the eye.
+// show: what the player should reach for: 'tap' plays a double tap, 'special' lights up its bar, 'raise' the arrow, 'eye' the eye.
+// phone: only where one board fills the screen, because the eye is what shows the other.
 const settled = (L) => L.since > 4 && !L.me.busy && !L.me.chain && !L.me.grid.flat().some((k) => k?.s === SWAP);
 const made = (L) => L.saw('clear') && settled(L); // the match is over and everything has come to rest
 
@@ -34,14 +35,17 @@ export const STEPS = [
   { type: 'do', show: 'special', board: ['BYGRBY', ...UNDER], enter: (L) => { L.me.ability = L.ability; L.me.charge = ABILITY_COST[L.ability]; }, allow: BTN.SPECIAL, done: (L) => L.saw('ability') && L.after('ability') > 60, say: 'Matches also fill your special. This one is {ability}. {about}', todo: 'Tap the glowing bar to use it.', keys: { todo: 'Press {special} to use it.' }, wide: { todo: 'Click the glowing bar to use it.' } },
   { type: 'watch', look: true, done: (L) => L.since > 100 },
 
-  { part: 'Ready', type: 'read', show: 'buttons', say: 'Do not let your stack go over the top! Hold the arrow to raise more tiles, or the eye to peek at your rival.', keys: { say: 'Do not let your stack go over the top! Hold {raise} to raise more tiles when you run low.' }, wide: { say: 'Do not let your stack go over the top! Hold the arrow to raise more tiles when you run low.' }, last: true },
+  { part: 'Ready', type: 'do', show: 'raise', board: UNDER, allow: BTN.RAISE, done: (L) => L.me.rowsRisen - L.risen > 1, say: 'Running low on tiles? Raise more. Just never let your stack go over the top!', todo: 'Hold the arrow button.', keys: { todo: 'Hold {raise}.' } },
+  { type: 'do', phone: true, show: 'eye', allow: 0, done: (L) => L.looked > 40, say: 'You can peek at your rival, too.', todo: 'Hold the eye button.' },
+  { type: 'read', say: 'That is everything. Go get them!', last: true },
 ];
+const LINGER = 24; // ticks the result of a step stays up before the next one
 export const PARTS = STEPS.filter((s) => s.part).map((s) => s.part);
 
 export class Lesson {
-  // ability: the special to teach.
-  constructor(ability = 'nap') {
-    this.ability = ability;
+  // ability: the special to teach. phone: whether the rival's board is a peek away.
+  constructor(ability = 'nap', phone = true) {
+    this.ability = ability; this.phone = phone; this.looking = false; // looking: the player is peeking
     this.match = new Match(11, { level: 0 });
     this.match.tick = COUNTDOWN_TICKS + 60; // no countdown
     [this.me, this.rival] = this.match.boards;
@@ -65,11 +69,11 @@ export class Lesson {
   // Move on to the next step. Returns false after the last.
   next() {
     if (this.index + 1 >= STEPS.length) { this.over = true; return false; }
-    const s = STEPS[++this.index];
+    const s = STEPS[++this.index]; if (s.phone && !this.phone) return this.next();
     if (s.part) this.part = PARTS.indexOf(s.part) + 1;
     if (s.board) { this.fill(this.me, s.board); this.me.held = null; }
     s.enter?.(this);
-    this.since = 0; this.mine = new Map(); this.theirs = new Map();
+    this.since = this.looked = this.rest = 0; this.risen = this.me.rowsRisen; this.mine = new Map(); this.theirs = new Map();
     return true;
   }
 
@@ -87,8 +91,8 @@ export class Lesson {
       if (fresh && p && p.x === t.x && p.y === t.y && p.vertical === !!t.v) out = bits & ~(BTN.RAISE | BTN.POWER | BTN.SPECIAL); else this.nudge = fresh;
     }
     this.match.step(out, 0);
-    this.since++;
+    this.since++; if (this.looking) this.looked++;
     for (const [b, log] of [[this.me, this.mine], [this.rival, this.theirs]]) for (const e of b.events) log.set(e.type, this.since);
-    if (s.done(this)) this.next();
+    if ((this.rest || s.done(this)) && ++this.rest > LINGER) this.next();
   }
 }

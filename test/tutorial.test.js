@@ -5,7 +5,8 @@ import { BTN, BTN_MASK, ABILITY_COST, RIGHT, UP, drag } from '../src/core/config
 
 // Does what each step asks, one touch every few ticks, like a careful player.
 function hand(L, t) {
-  const s = L.step, g = s.target;
+  const s = L.step, g = s.target; L.looking = s.show === 'eye';
+  if (s.allow & BTN.RAISE) return BTN.RAISE;
   if (t % 6 || s.type !== 'do') return 0;
   return g ? drag(L.me, g.x, g.y, g.v ? UP : RIGHT) : s.allow & (BTN.POWER | BTN.SPECIAL);
 }
@@ -42,7 +43,15 @@ test('tutorial: teaches a real match, combo, chain, stone, power-up and special'
 });
 
 test('tutorial: short, with nothing to read before playing', () => {
-  assert.equal(STEPS[0].type, 'do'); assert.deepEqual(STEPS.filter((s) => s.type === 'read').map((s) => !!s.last), [true]); assert.ok(STEPS.filter((s) => s.type !== 'watch').length <= 9);
+  assert.equal(STEPS[0].type, 'do'); assert.deepEqual(STEPS.filter((s) => s.type === 'read').map((s) => !!s.last), [true]); assert.ok(STEPS.filter((s) => s.type !== 'watch').length <= 11);
+});
+
+test('tutorial: the arrow raises the stack when asked, and the eye is only taught where there is one', () => {
+  for (const phone of [true, false]) {
+    const L = new Lesson('nap', phone), shown = []; let t = 0;
+    while (!L.over) { if (L.paused) { L.next(); continue; } if (L.step.show && !shown.includes(L.step.show)) shown.push(L.step.show); const at = L.me.rowsRisen, { show } = L.step; L.tick(hand(L, t++)); if (L.me.rowsRisen > at) assert.ok(['raise', 'eye'].includes(show)); } // a row already on its way still arrives
+    assert.equal(shown.includes('raise'), true); assert.equal(shown.includes('eye'), phone);
+  }
 });
 
 test('tutorial: every character learns to use their own special', () => {

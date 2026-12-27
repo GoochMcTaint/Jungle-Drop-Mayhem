@@ -23,8 +23,8 @@ ipcMain.on('exit', () => app.quit());
 // Chromium keeps saves in memory for a minute or more. Steam closes games without warning, so write them out at once.
 ipcMain.on('saved', (e) => e.sender.session.flushStorageData());
 
-// Updating, for the AppImage only. Every answer is { error } or what the Options page asked for.
-const self = process.env.APPIMAGE;
+// Updating, for the AppImage and the installed Windows game. Every answer is { error } or what the Options page asked for.
+const win = process.platform === 'win32', self = win ? app.isPackaged && path.join(app.getPath('temp'), 'Jungle-Drop-Mayhem-Setup.exe') : process.env.APPIMAGE; // the file a new version is put in
 let found = null, busy = false;
 const answer = (fn) => async (e) => { if (!self || busy) return { error: 'An update is already on its way.' }; busy = true; try { return await fn(e); } catch (x) { return { error: x.message }; } finally { busy = false; } };
 ipcMain.handle('update-check', answer(async () => { found = await update.check(app.getVersion()); return found ? { version: found.version, size: found.size } : {}; }));
@@ -35,7 +35,8 @@ ipcMain.handle('update-get', answer(async (e) => {
 }));
 // Start the new file once this one has closed, so the two never share the saved games.
 ipcMain.on('update-restart', () => {
-  spawn('/bin/sh', ['-c', 'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec "$@"', String(process.pid), self, ...process.argv.slice(1)], { detached: true, stdio: 'ignore' }).unref();
+  if (win) spawn(self, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref(); // installs without questions, then starts the game
+  else spawn('/bin/sh', ['-c', 'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec "$@"', String(process.pid), self, ...process.argv.slice(1)], { detached: true, stdio: 'ignore' }).unref();
   app.quit();
 });
 

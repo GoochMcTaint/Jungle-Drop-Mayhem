@@ -131,7 +131,7 @@ export function createApp() {
     const el = app.screen && $(app.screen);
     if (app.screen === 'result') { el.style.zoom = ''; for (let i = 0, z = 1; i < 9 && el.scrollHeight > el.clientHeight + 1; i++) el.style.zoom = z = Math.max(0.6, z * el.clientHeight / el.scrollHeight - 0.01); return; }
     if (app.screen === 'pick') { const d = $('pickDemo'), p = $('panel'); d.style.height = ''; for (let i = 0; i < 3 && p.scrollHeight > p.clientHeight; i++) d.style.height = `${Math.max(70, d.offsetHeight - (p.scrollHeight - p.clientHeight) - 1)}px`; if (p.scrollHeight <= p.clientHeight + 1) { el.style.zoom = ''; return; } }
-    if (!el || (isText(document.activeElement) && !document.activeElement.readOnly)) return; // the keyboard may cover part of a page
+    if (!el || app.screen === 'scene' || (isText(document.activeElement) && !document.activeElement.readOnly)) return; // the keyboard may cover part of a page
     const p = $('panel'); el.style.zoom = ''; for (let i = 0, z = 1; i < 9 && p.scrollHeight > p.clientHeight + 1 && z > 0.5; i++) el.style.zoom = z = Math.max(0.5, z * p.clientHeight / p.scrollHeight - 0.01);
   }
   addEventListener('resize', fit);
@@ -685,9 +685,8 @@ export function createApp() {
     el.onchange = () => { put(); save('volume', audio.volume); if (k === 'voice') audio.speak(hero); if (k === 'sound') audio.play('pop', { i: 3 }); };
   }
   const openOptions = (from) => () => { optionsFrom = from; hands.open(); show('options'); if (hands.keyed) $('options').querySelector('input').focus({ preventScroll: true }); };
-  updater($, () => fit());
 
-  $('version').textContent = VERSION;
+  $('version').textContent = VERSION; updater($, () => fit());
   // Starting over, as if the game had never been opened here.
   $('wipe').onclick = () => show('wiping');
   $('wipeNow').onclick = () => {
@@ -727,7 +726,7 @@ export function createApp() {
   const words = (t) => t && hands.fill(t).replace(/\{(\w+)\}/g, (_, k) => (k === 'ability' ? abilityOf(pupil).name : k === 'about' ? abilityOf(pupil).about : _));
   const line = (what) => { const s = lesson.step, alt = hands.keyed ? s.keys : view.wide && s.wide; return words(alt?.[what] ?? s[what]); }; // said for whatever the player is holding
   function startTutorial() {
-    kind = 'tutorial'; lesson = new Lesson(who(pupil).ability); shownStep = -1;
+    kind = 'tutorial'; lesson = new Lesson(who(pupil).ability, !view.wide); shownStep = -1;
     view.setStage([pupil, coach], coach, [wear, []]);
     begin('tutorial', lesson.match, [null, null], ['You', who(coach).name], 0);
     audio.setSong('menu', 0); show(null); $('coach').hidden = false; paintLesson();
@@ -740,7 +739,8 @@ export function createApp() {
   }
   function paintLesson() {
     if (shownStep === lesson.index) return;
-    shownStep = lesson.index; const s = lesson.step;
+    const first = shownStep < 0; shownStep = lesson.index; const s = lesson.step;
+    if (s.board && !first) view.dissolve();
     input.clear(); view.peeking = !!s.look || $('eye').classList.contains('down'); typed = 0; $('stop').hidden = true;
     view.hint = s.type === 'do' ? s.target || null : null;
     for (const id of ['raise', 'eye', 'cast']) $(id).classList.remove('lit');
@@ -749,8 +749,8 @@ export function createApp() {
     if (s.type === 'watch') { typed = 1e6; return; } // keep the last words up while things play out
     $('coachPart').textContent = STEPS.slice(0, lesson.index + 1).findLast((x) => x.part).part;
     $('coachCount').textContent = `${lesson.part} of ${PARTS.length}`;
-    $('coachSay').dataset.text = line('say'); $('coachDo').textContent = ''; $('coachNext').textContent = s.last ? 'Finish' : 'Next';
-    if (view.calm) typed = 1e6;
+    $('coachSay').dataset.text = line('say'); $('coachDo').textContent = line('todo') || ''; $('coachDo').classList.remove('on'); $('coachNext').textContent = s.last ? 'Finish' : 'Next';
+    if (view.calm) typed = 1e6; else if (!first) for (const id of ['coachTop', 'coachSay']) $(id).animate?.([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
     readyAt = 0; $('coachNext').disabled = true; typeOn();
   }
   // The words appear as he says them. The full text is laid out from the start, so nothing jumps.
@@ -760,14 +760,14 @@ export function createApp() {
     const now = performance.now(); typed += Math.min(3, (now - (was ? spokeAt : now)) * 0.07) + (was ? 0 : 1); spokeAt = now;
     const n = Math.min(t.length, Math.floor(typed)), rest = document.createElement('i'); rest.textContent = t.slice(n);
     el.replaceChildren(t.slice(0, n), rest);
-    if (n >= t.length) { el.textContent = t; if (lesson.step.todo) $('coachDo').textContent = line('todo'); spoken(); return false; }
+    if (n >= t.length) { el.textContent = t; spoken(); return false; }
     if (Math.floor(typed / 4) !== Math.floor(was / 4)) audio.power('talk');
     return true;
   }
   // A line has to be said in full before anything the player presses counts, however fast they press.
   function spoken() {
-    if (readyAt) return; readyAt = performance.now(); input.clear(); $('coachNext').disabled = false;
-    const { show: what } = lesson.step; const buttons = { special: ['cast'], buttons: ['raise', 'eye'] }[what]; if (buttons) for (const id of buttons) $(id).classList.add('lit'); else view.gesture = what || null;
+    if (readyAt) return; readyAt = performance.now(); input.clear(); input.raising = $('raise').classList.contains('down'); $('coachNext').disabled = false; $('coachDo').classList.add('on');
+    const { show: what } = lesson.step; const button = { special: 'cast', raise: 'raise', eye: 'eye' }[what]; if (button) $(button).classList.add('lit'); else view.gesture = what || null;
   }
   const heard = () => readyAt > 0 && performance.now() - readyAt > 250;
   function nextLesson() {
@@ -864,12 +864,13 @@ export function createApp() {
     else if (app.mode === 'play') m.step(...app.bots.map((b, i) => (b ? b.update(m.boards[i]) : input.bits())));
     else if (app.mode === 'tutorial') {
       if (lesson.paused) return; // time stands still while the coach talks
-      const at = m.tick, bits = input.bits(); lesson.tick(readyAt || lesson.step.type === 'watch' ? bits : 0);
+      const at = m.tick, bits = input.bits(); lesson.looking = readyAt && view.peek === 1; lesson.tick(readyAt || lesson.step.type === 'watch' ? bits : 0);
       if (lesson.saw('swap')) view.hint = null; // done with those: let the match be seen
       if (['bomb', 'launch'].some((k) => lesson.saw(k))) view.gesture = null; else if (lesson.saw('ability')) $('cast').classList.remove('lit');
       if (lesson.nudge) { nudgeFor = 40; audio.power('stuck'); }
       if (m.tick === at) return;
     } else return;
+    if (globalThis.Droid && m.tick % 60 === 0) Droid.doing(`${kind} ${app.chars.join('>')} tick ${m.tick} seed ${m.seed} ${m.boards.map((b) => [b.grid.filter((r) => r.some((k) => k?.v)).length, b.nap, b.roll, b.roar, b.shift, b.freeze, b.surge, b.gray, b.pieces.length].join('/')).join(' ')}`);
     view.collect(m); tally();
     if (app.mode === 'tutorial') { soundEvents(audio, m, 0, app.chars); for (const b of m.boards) b.events = []; return paintLesson(); }
     if (!overAt) sounds(m); // the match keeps drawing after it ends, but its last sounds play once
@@ -881,10 +882,15 @@ export function createApp() {
 
   const STEP = 1000 / TICKS_PER_SECOND;
   let last = performance.now(), owed = 0;
-  function frame(now) {
-    requestAnimationFrame(frame);
+  // An error must not lock the game: this tick or picture is skipped, and what went wrong is kept for the Options page.
+  let told = false; const trouble = (what) => { if (!told) save('trouble', `${$('version').textContent}: ${what}`); told = true; $('trouble').textContent = `Last problem: ${load('trouble', '')}`; };
+  const guard = (f) => { try { f(); } catch (e) { console.error(e); trouble(`${e.message} ${String(e.stack).split('\n').slice(1, 4).map((l) => l.trim().replace(/\(?file:.*html/, '')).join(' ')}`); } };
+  if (load('trouble', '')) $('trouble').textContent = `Last problem: ${load('trouble', '')}`;
+  const stuck = globalThis.Droid?.stuck(); if (stuck) trouble(`locked up, ${stuck}`); // the phone app had to restart the game, see MainActivity.java
+  function frame(now) { requestAnimationFrame(frame); guard(() => turn(now)); }
+  function turn(now) {
     owed = Math.min(owed + now - last, STEP * 5); last = now; // never fast-forward after a stall
-    while (owed >= STEP - 0.5) { tick(); owed -= STEP; }
+    while (owed >= STEP - 0.5) { owed -= STEP; guard(tick); }
     $('deck').hidden = !!app.screen || !input.enabled(); $('raise').hidden = !!app.both;
     $('stop').hidden = app.mode !== 'play'; // nobody pauses a match with somebody else
     $('cast').hidden = !!app.both || !app.match?.boards[app.side].ready || view.peek > 0;

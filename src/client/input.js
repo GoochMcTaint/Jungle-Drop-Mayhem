@@ -16,7 +16,7 @@ export class Input {
     this.enabled = () => false; // the game turns this on during a match
     this.clear();
     const el = view.canvas, on = (type, f) => el.addEventListener(type, f);
-    on('pointerdown', (e) => { if (!this.enabled() || e.button || (e.pointerType === 'mouse' && this.keys.fakeMouse())) return; this.cursor.on = false; try { el.setPointerCapture(e.pointerId); } catch { /* already gone */ } this.down(e.pointerId, e.clientX, e.clientY); });
+    on('pointerdown', (e) => { if (!this.enabled() || this.keys.seats || e.button || (e.pointerType === 'mouse' && this.keys.fakeMouse())) return; this.cursor.on = false; try { el.setPointerCapture(e.pointerId); } catch { /* already gone */ } this.down(e.pointerId, e.clientX, e.clientY); });
     on('pointermove', (e) => { for (const q of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) this.move(e.pointerId, q.clientX, q.clientY); });
     on('pointerup', (e) => this.up(e.pointerId, e.clientX, e.clientY));
     on('pointercancel', (e) => { const f = this.fingers.get(e.pointerId); if (f) this.lift(e.pointerId, f); });
@@ -50,6 +50,9 @@ export class Input {
   // The finger is gone, but what it was doing is still finished: a flick can be over between two ticks, or be waiting for a tile to land.
   lift(id, f) { this.fingers.delete(id); const b = this.board(); if (b && f.k && f.moved) { f.until = b.tick + FINISH; this.lifted.add(f); } }
   letGo() { for (const f of this.fingers.values()) f.k = null; this.lifted.clear(); }
+
+  // The same for one of two players sharing the screen. They play with keys and controllers only.
+  seat(i, board) { const { cursor } = this.keys.seats[i]; return cursor.play(this.keys.seatBits(i), board, this.view.flipped(board)); }
 
   // Once per tick: what the player does now.
   bits() {

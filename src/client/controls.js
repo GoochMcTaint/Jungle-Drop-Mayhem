@@ -90,6 +90,10 @@ export function controls(ctx) {
     if (typing()) return;
     const yes = ['Enter', 'NumpadEnter', 'Space'].includes(e.code), pause = keys.is('PAUSE', e.code), quit = $('coachQuit');
     if (app.mode === 'tutorial') { if (e.code === 'Escape' && !e.repeat) quit.dispatchEvent(new Event('held')); if (yes) { e.preventDefault(); if (!e.repeat) press('yes'); } return; }
+    if (ctx.join.on() && !busy()) { // the two sides of the keyboard join here
+      const side = { Space: 'left', Enter: 'right', NumpadEnter: 'right' }[e.code]; if (side) { e.preventDefault(); if (!e.repeat) ctx.join.down(side); return; }
+      if (e.code === 'Escape' && !e.repeat && (ctx.join.up('right') || ctx.join.up('left'))) return e.preventDefault();
+    }
     if (yes) { if (e.repeat || press('yes')) e.preventDefault(); return; } // otherwise the focused button takes it
     if ((pause && (app.mode === 'play' || app.screen === 'pause')) || e.code === 'Escape') { if (!e.repeat && press(pause && (app.mode === 'play' || app.screen === 'pause') ? 'pause' : 'no')) e.preventDefault(); return; }
     if ($('panel').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -97,12 +101,13 @@ export function controls(ctx) {
   });
   addEventListener('keyup', (e) => { if (app.mode === 'tutorial' && e.code === 'Escape') $('coachQuit').dispatchEvent(new Event('let')); });
   addEventListener('gamepadconnected', () => { keys.readPad(); if (app.screen === 'options' && !listening) paint(document.activeElement?.dataset?.key); });
-  addEventListener('gamepaddisconnected', () => { if (app.screen === 'options' && !listening) paint(document.activeElement?.dataset?.key); if (device === 'pad') ctx.away(); });
+  addEventListener('gamepaddisconnected', (e) => { if (ctx.join.on()) ctx.join.up(e.gamepad?.index); if (app.screen === 'options' && !listening) paint(document.activeElement?.dataset?.key); if (device === 'pad' || app.both) ctx.away(); });
   let quitting = false;
   // Once a frame. In menus the bottom button always chooses and the right one goes back, whatever they do in a match.
   function frame() {
     const { fresh, move, any } = keys.padPressed(), hit = (i) => i !== null && fresh >> i & 1; if (any) using('pad');
     const hold = app.mode === 'tutorial' && !!(keys.menuWas >> 1 & 1); if (hold !== quitting) $('coachQuit').dispatchEvent(new Event((quitting = hold) ? 'held' : 'let'));
+    if (ctx.join.on() && !busy()) { for (const [n, b] of keys.padsPressed()) { ctx.audio.unlock(); if (b & 1) ctx.join.down(n); else if (b & 2 && !ctx.join.up(n)) ctx.back(); } if (!move) return; }
     if (!fresh && !move) return; ctx.audio.unlock();
     if (listening) { if (!fresh) return; const { action, slot } = listening; listening = null; if (tab === 'pad') { keys.bindPad(action, 31 - Math.clz32(fresh)); save('pad', keys.pad); } return paint(action + slot); }
     if (hit(keys.pad.PAUSE) && (app.mode === 'play' || app.screen === 'pause')) return press('pause');

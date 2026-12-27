@@ -33,6 +33,11 @@ export function upgradePad(p) {
   return { ...p, SPECIAL: [3, 5, 4, 6, 1, 2, 0].find((n) => !Object.values(p).includes(n)) ?? null };
 }
 
+// Two people on one keyboard: each gets a half. Someone sharing the screen with a controller keeps the whole keyboard.
+export const HALVES = {
+  left: { LEFT: ['KeyA'], RIGHT: ['KeyD'], UP: ['KeyW'], DOWN: ['KeyS'], SWAP: ['KeyF'], ROTATE: ['KeyG'], RAISE: ['KeyH'], POWER: ['KeyR'], SPECIAL: ['KeyT'] },
+  right: { LEFT: ['ArrowLeft'], RIGHT: ['ArrowRight'], UP: ['ArrowUp'], DOWN: ['ArrowDown'], SWAP: ['Comma'], ROTATE: ['Period'], RAISE: ['Slash'], POWER: ['KeyL'], SPECIAL: ['Semicolon'] },
+};
 const toMap = (keys) => new Map(Object.entries(keys).flatMap(([a, codes]) => (BTN[a] ? codes.filter(Boolean).map((c) => [c, BTN[a]]) : [])));
 
 // Controllers. Numbers are positions in the browsers' standard layout, so the same button sits under the same
@@ -81,14 +86,15 @@ export class Keys {
     this.family = 'xbox'; // which names to show for the buttons
     this.connected = false;
     this.padAt = this.keyAt = -Infinity; // when a controller and the keyboard were last used
+    this.seats = null; // two players on this screen: see sit()
     this.stick = 0; this.padHeld = 0; this.menuWas = 0; this.dirWas = 0; this.repeatAt = 0;
     addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return; // typing, or moving a slider
       this.keyAt = performance.now();
-      const bit = this.map.get(e.code);
+      const seat = this.seats?.find((s) => s.map?.has(e.code)), bit = this.seats ? seat?.map.get(e.code) : this.map.get(e.code);
       if (!bit || !this.enabled() || ((e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Alt)/.test(e.code))) return;
       e.preventDefault();
-      if (!e.repeat) this.press('key:' + e.code, bit);
+      if (!e.repeat) this.press('key:' + e.code, bit, seat);
     });
     addEventListener('keyup', (e) => this.release('key:' + e.code));
     addEventListener('blur', () => this.clear());
@@ -111,14 +117,40 @@ export class Keys {
   }
   is(action, code) { return this.keys[action].includes(code); }
 
-  press(source, bit) { this.held.set(source, bit); this.latch |= bit; }
-  release(source) { this.held.delete(source); }
+  press(source, bit, to = this) { to.held.set(source, bit); to.latch |= bit; }
+  release(source) { this.held.delete(source); for (const s of this.seats || []) s.held.delete(source); }
 
+  // Two players on this screen, or null for one. who: for each player 'keys', 'left' or 'right' (halves of the keyboard),
+  // or the number of a controller.
+  sit(who) {
+    this.seats = who && who.map((w) => ({ held: new Map(), latch: 0, cursor: new Cursor(), stick: 0, wait: 0, ...(typeof w === 'number' ? { kind: 'pad', pad: w } : { kind: w, keys: HALVES[w] || this.keys, map: toMap(HALVES[w] || this.keys) }) }));
+    this.clear();
+  }
+  // What a button is called for one of the two players.
+  seatKey(i, action) { const s = this.seats[i]; return s.kind === 'pad' ? padName(this.pad[action], padFamily(this.gamepad(s.pad)?.id)) : keyName(s.keys[action].find(Boolean)); }
   // What the browser reports, for the Options page: the names of the controllers, or null if this page may not look.
   found() { try { return [...navigator.getGamepads() || []].filter((p) => p && p.connected !== false).map((p) => p.id.replace(/\s*\(.*$/, '').trim() || 'Controller'); } catch { return null; } }
+  gamepad(n) { try { return [...navigator.getGamepads?.() || []].find((p) => p && p.connected !== false && p.index === n); } catch { return null; } }
+  seatPad(s) {
+    const p = this.gamepad(s.pad); if (!p) return 0;
+    const { mask, x, y } = readOne(p); s.stick = tilt(x, y, s.stick); let b = s.stick;
+    for (const a in this.pad) if (BTN[a] && this.pad[a] !== null && mask >> this.pad[a] & 1) b |= BTN[a];
+    return b;
+  }
+  seatBits(i) {
+    const s = this.seats[i], now = s.kind === 'pad' ? this.seatPad(s) : 0; s.wait &= now;
+    let b = s.latch | (now & ~s.wait); s.latch = 0; for (const v of s.held.values()) b |= v; return b;
+  }
+  // Buttons just pressed, for each controller on its own: [[controller, buttons]]. For the page where players join.
+  padsPressed() {
+    let list = []; try { list = [...navigator.getGamepads?.() || []]; } catch { /* as above */ }
+    this.eachWas ||= new Map(); const out = [];
+    for (const p of list) { if (!p || p.connected === false) continue; const { mask } = readOne(p), fresh = mask & ~(this.eachWas.get(p.index) ?? mask); this.eachWas.set(p.index, mask); if (fresh) out.push([p.index, fresh]); }
+    return out;
+  }
   // Also ignores controller buttons that are down right now until they are let go, so a press that
   // closed a menu does not carry over into the game.
-  clear() { this.held.clear(); this.latch = 0; this.padHeld = this.padBits(); }
+  clear() { this.held.clear(); this.latch = 0; this.padHeld = this.padBits(); for (const s of this.seats || []) { s.held.clear(); s.latch = 0; s.wait = s.kind === 'pad' ? this.seatPad(s) : 0; } }
 
   // Everything held on any controller: a bit per button, plus the left stick as directions.
   readPad() {

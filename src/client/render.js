@@ -91,7 +91,8 @@ export class Renderer {
   }
 
   // Screen height of the middle of row y (which may be fractional) on board i.
-  own(i) { return i === this.side; }
+  own(i) { return i === this.side || !!this.both; } // both: two players at this screen, with the names of their buttons and their selectors
+  keyFor(i, what) { return this.both ? this.both[i][what] : what === 'POWER' ? this.powerKey : this.specialKey; }
   middle(i, y) { return this.wells[i ^ this.side].y + (this.rows - 0.5 - y + this.cam[i]) * this.s; }
 
   // On short screens the view rests at the bottom and slides up just enough to keep air above the stack. It stays put
@@ -116,7 +117,7 @@ export class Renderer {
     this.dpr = dpr; this.W = W; this.H = H; root.setProperty('--px', `${textStep((devicePixelRatio || 1) * ui)}px`); root.setProperty('--dot', `${1 / ((devicePixelRatio || 1) * ui)}px`); root.setProperty('--ui', ui);
     // A screen wider than it is tall shows both boards at once, with whoever plays them standing beside.
     const e = edges(), thin = 0.24, snap = (n) => Math.round(n * dpr) / dpr; // thin: the frame's thickness in tiles
-    this.wide = W > H * 1.1; document.body.classList.toggle('wide', this.wide);
+    this.wide = !!this.both || W > H * 1.1; document.body.classList.toggle('wide', this.wide);
     if (this.wide) this.sideBySide(W, H, dpr, e, thin, snap); else this.upright(W, H, dpr, e, thin, snap);
     const { k, s, deck } = this, { h: b } = deck;
     this.hudAt = this.hud.map((q) => q.x);
@@ -449,7 +450,7 @@ export class Renderer {
     }
     g.restore();
     if (angle) {
-      if (i === info.side) { this.lifted(b, px, py, tileOf); this.selector(px, py, w, bw, bh); }
+      if (this.own(i)) { this.lifted(b, px, py, tileOf); this.selector(px, py, w, bw, bh, i); }
       g.globalCompositeOperation = 'source-atop'; g.fillStyle = `rgba(8,6,20,${0.5 * Math.abs(Math.sin(angle))})`; g.fillRect(w.x - table.pad, w.y - table.pad, bw + table.pad * 2, bh + table.pad * 2); // less light on it edge-on
       g = this.g = screen; this.tipped(this.layer, w, angle);
     }
@@ -464,7 +465,7 @@ export class Renderer {
       for (const [text, part, fill, ink] of bars) { g.fillStyle = '#1e1728'; g.fillRect(w.x + 4 * k, y, bw - 8 * k, 16 * k); g.fillStyle = fill; g.fillRect(w.x + 6 * k, y + 2 * k, (bw - 12 * k) * part, 12 * k); g.fillStyle = '#ffffff40'; g.fillRect(w.x + 6 * k, y + 2 * k, (bw - 12 * k) * part, 3 * k); this.label(text, w.x + bw / 2, y + 8.5 * k, Math.min(13 * k, bw / text.length * 1.7), ink); y += 18 * k; }
     }
     if (i === info.side && this.hint) this.spotlight(this.hint, b, px, py, w, bw, bh, tileOf);
-    if (i === info.side && match.winner === null && !angle) { this.lifted(b, px, py, tileOf); this.selector(px, py, w, bw, bh); }
+    if (this.own(i) && match.winner === null && !angle) { this.lifted(b, px, py, tileOf); this.selector(px, py, w, bw, bh, i); }
     if (match.winner === null && b.nap > 0) { g.save(); g.beginPath(); g.rect(w.x, w.y, bw, bh); g.clip(); drawAbilities(this, b, i, well, true); g.restore(); }
     if (this.wide && this.losing(i) && match.winner === null) this.label(b.topTimer ? 'Last chance!' : 'Almost out!', w.x + bw / 2, w.y + bh + this.F * 0.5, 14 * k, this.age % 20 < 10 ? '#ffffff' : '#ff7a62');
     if (this.rows < ROWS) this.gauge(i, w.x - this.F * 0.5 - 2.5, w.y, 5, bh); // the top is not always in view
@@ -518,8 +519,8 @@ export class Renderer {
   // Beside the slot: what double tapping would do, and the meter of the special with what sets that off.
   belt(b, i, match) {
     const { k, deck } = this, slot = i ^ this.side, off = this.wells[slot].x - this.home, x = deck.left + deck.h + 10 * k + off, w = this.meterWidth(), mine = this.own(i), over = match.winner !== null;
-    if (b.ability) { meter(this, b, this.stage.chars[slot], x, deck.y + deck.h - 35 * k, w, 34 * k, mine && !over ? this.specialKey || (this.wide ? 'click!' : 'tap!') : 'ready!'); gain(this, b, i, this.wells[slot]); }
-    const look = b.held !== null && !over && POWER_LOOK[b.held]; if (look) this.label(mine ? `${look.name}: ${this.powerKey || (this.wide ? 'double click' : 'double tap')}` : look.name, x, deck.y + 8 * k, Math.min(14 * k, w / (look.name.length + 12) * 1.75), look.color, 'left');
+    if (b.ability) { meter(this, b, this.stage.chars[slot], x, deck.y + deck.h - 35 * k, w, 34 * k, mine && !over ? this.keyFor(i, 'SPECIAL') || (this.wide ? 'click!' : 'tap!') : 'ready!'); gain(this, b, i, this.wells[slot]); }
+    const look = b.held !== null && !over && POWER_LOOK[b.held]; if (look) this.label(mine ? `${look.name}: ${this.keyFor(i, 'POWER') || (this.wide ? 'double click' : 'double tap')}` : look.name, x, deck.y + 8 * k, Math.min(14 * k, w / (look.name.length + 12) * 1.75), look.color, 'left');
   }
   // The row on top: the clock, and how the other side is doing, which is you while you peek.
   top(match, info) {
@@ -771,7 +772,7 @@ export class Renderer {
     g.fillStyle = `rgba(16,6,26,${Math.min(0.42, t * 0.6)})`; g.fillRect(0, 0, W, H);
     if (t < 0.5 && !this.calm) { g.fillStyle = `rgba(255,255,255,${0.9 * (1 - t * 2)})`; g.fillRect(0, 0, W, H); }
     const f = this.calm ? 1 : (t - 0.55) / 0.2; if (f <= 0) return;
-    const word = match.winner === 'draw' ? 'DRAW!' : match.blitz ? (match.boards[0].dead ? 'OUT OF LIVES!' : 'TIME!') : match.winner === info.side ? 'YOU WIN!' : 'YOU LOSE!', z = 1 + (1 - Math.min(1, f)) ** 3 * 3, u = 4 * k;
+    const word = match.winner === 'draw' ? 'DRAW!' : match.blitz ? (match.boards[0].dead ? 'OUT OF LIVES!' : 'TIME!') : this.both ? `PLAYER ${match.winner + 1} WINS!` : match.winner === info.side ? 'YOU WIN!' : 'YOU LOSE!', z = 1 + (1 - Math.min(1, f)) ** 3 * 3, u = 4 * k;
     g.save(); g.globalAlpha = Math.min(1, f * 2); g.translate(W / 2, H * 0.5); g.rotate(-0.06); g.scale(z, z); g.fillStyle = '#1e1728'; g.fillRect(-W, -42 * k, W * 2, 84 * k); g.fillStyle = '#d8481f'; g.fillRect(-W, -42 * k + u, W * 2, 84 * k - u * 2); g.fillStyle = '#ff7a4a'; g.fillRect(-W, -42 * k + u, W * 2, u);
     this.label(word, 0, 3 * k, (word.length > 9 ? 44 : 66) * k); g.restore();
   }
@@ -802,8 +803,8 @@ export class Renderer {
   }
 
   // The selector: a dotted outline around the two chosen blocks, for whoever plays with keys or a controller. bold: it flashes, for the tutorial.
-  selector(px, py, { x: left, y: top }, bw, bh) {
-    const c = this.cursor; if (!c?.on) return;
+  selector(px, py, { x: left, y: top }, bw, bh, i) {
+    const c = this.both ? this.both[i].cursor : this.cursor; if (!c || (!c.on && !this.both)) return;
     const bold = !!this.hint, g = this.g, s = this.s, w = c.vertical ? 1 : 2, h = c.vertical ? 2 : 1;
     const x = px(c.x), y = py(c.y + h - 1), lw = Math.max(2, s * 0.13);
     const out = this.calm || this.age % 32 < 16 ? 0 : s * 0.05; // gentle two-step pulse

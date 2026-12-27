@@ -62,6 +62,12 @@ Options > Controller says which controllers the game can see. If it finds none o
 the controller from Electron 27 and later (electron/electron#45989), so turn it off for the game. On a Legion Go, FPS mode has to be off
 and both halves attached, or it stops being one ordinary Xbox controller.
 
+## Two players on one screen
+
+**Versus, Vs. Local Player**, on wide screens only. Each player joins with a controller or one half of the keyboard (`HALVES` in
+`src/client/keys.js`). `together` in `main.js` seats them; each has a selector of their own. Nothing they do counts for the
+profile. While they play, touch and the mouse do nothing in the match.
+
 ## The board and the two layouts
 
 Six wide and thirteen tall everywhere, so difficulty, star goals and the tutorial are the same on every device. `layout()` in

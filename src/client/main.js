@@ -17,7 +17,7 @@ import { Lesson, STEPS, PARTS } from '../shared/lessons.js';
 import { Audio, soundEvents, BATTLE_SONGS } from './audio.js';
 import { Input } from './input.js';
 import { controls, updater } from './controls.js';
-import { padName } from './keys.js';
+import { HALVES, keyName, padName } from './keys.js';
 import { Renderer, ENDING, uiScale } from './render.js';
 import { MenuArt } from './title.js';
 import { Picker } from './pick.js';
@@ -87,7 +87,7 @@ export function createApp() {
 
   // ---- screens -----------------------------------------------------------
   const BACK = {
-    modes: () => (popped.length ? popIn() : toTitle()), powers: () => show(powersFrom), pick: () => { if (!picker.locked) choosing.back(); }, profile: () => show(profileFrom), welcome: () => toTitle(), perkPick: () => ($('perkCards').className === 'colors' ? pickPerk() : toTitle()), runEnd: () => toTitle(), lobby: () => { hangUp(); popTo('versus', 'Vs. Online Player'); }, room: () => { online?.leave(); place = null; lobby(); },
+    modes: () => (popped.length ? popIn() : toTitle()), powers: () => show(powersFrom), pick: () => { if (!picker.locked) choosing.back(); }, profile: () => show(profileFrom), welcome: () => toTitle(), perkPick: () => ($('perkCards').className === 'colors' ? pickPerk() : toTitle()), runEnd: () => toTitle(), join: () => popTo('versus', 'Vs. Local Player'), lobby: () => { hangUp(); popTo('versus', 'Vs. Online Player'); }, room: () => { online?.leave(); place = null; lobby(); },
     result: () => ($('backMenu').hidden ? $('toMenu') : $('backMenu')).click(),
     options: () => show(optionsFrom), wiping: () => show('options'), waiting: () => stopWaiting(), pause: () => togglePause(), ladder: () => toTitle(), scene: () => scene.stop(),
   };
@@ -147,11 +147,11 @@ export function createApp() {
       else if (e.key === 'Escape' || (e.key === 'Enter' && !el.form)) { e.preventDefault(); el.blur(); }
     });
   }
-  function toTitle() { hangUp(); walkedTo = ''; hero = mine; app.mode = 'menu'; app.match = null; audio.setSong('menu', 0); show('title'); }
+  function toTitle() { hangUp(); together(false); walkedTo = ''; hero = mine; app.mode = 'menu'; app.match = null; audio.setSong('menu', 0); show('title'); }
   stage.restart();
   function back() {
     if (curtain.busy) return;
-    const far = ['pick', 'powers', 'profile', 'options', 'ladder', 'perkPick', 'runEnd', 'lobby', 'room'].includes(app.screen) && !(app.screen === 'pick' && picker.locked) && !(app.screen === 'perkPick' && $('perkCards').className === 'colors'); // back across scenes
+    const far = ['pick', 'join', 'powers', 'profile', 'options', 'ladder', 'perkPick', 'runEnd', 'lobby', 'room'].includes(app.screen) && !(app.screen === 'pick' && picker.locked) && !(app.screen === 'perkPick' && $('perkCards').className === 'colors'); // back across scenes
     if (far) swapTo(() => BACK[app.screen]?.()); else BACK[app.screen]?.();
   }
 
@@ -308,6 +308,7 @@ export function createApp() {
     blitz: () => ['3', '5', 'survival'].map((w) => ({ name: WAYS[w].name, more: () => { setup = 'blitz'; way = w; return levels((d) => chooseHero(() => popTo('blitz', WAYS[w].name, title(d)), () => blitz(d))); } })),
     versus: () => [
       { name: 'Vs. CPU', more: () => levels((d) => { level = d; save('level', d); versusCpu(); }, (d) => (best.cpu[d] ? `Best win: ${points(best.cpu[d])}` : '')) },
+      ...(view.wide ? [{ name: 'Vs. Local Player', go: () => seats() }] : []), // it takes room for two boards, and keys or controllers
       { name: 'Vs. Online Player', go: () => lobby() },
     ],
   };
@@ -421,18 +422,20 @@ export function createApp() {
   // ---- playing against the CPU -------------------------------------------
   function startBattle(b, heading) {
     current = { ...b, heading };
+    if (kind === 'local') together(true);
     view.setStage([hero, b.rival], b.rival, [wear, []]);
-    splash = { wear, left: hero, right: b.rival, heading, tricks: [hero, b.rival].map((id) => abilityOf(id)?.name), at: performance.now(), said: false };
+    splash = { names: kind === 'local' ? ['Player 1', 'Player 2'] : null, wear, left: hero, right: b.rival, heading, tricks: [hero, b.rival].map((id) => abilityOf(id)?.name), at: performance.now(), said: false };
     app.mode = 'splash'; audio.setSong(null); show(null);
   }
   function beginBattle() {
     splash = null;
+    if (kind === 'local') return begin('play', new Match(seed(), { level: current.level, abilities: abilitiesOf(duel) }), [null, null], ['Player 1', 'Player 2'], 0);
     begin('play', new Match(seed(), { ...current, abilities: abilitiesOf([hero, current.rival]) }), [null, new Bot(current.skill, seed())], [who(hero).name, who(current.rival).name], 0);
   }
   function begin(mode, match, bots, names, side) {
     Object.assign(app, { mode, match, bots, names, side });
     app.chars = side ? [view.stage.chars[1], view.stage.chars[0]] : view.stage.chars; // by board
-    input.clear(); view.reset(); if (mode !== 'tutorial') view.score.reset(targets(), kind === 'blitz' && mode === 'play' ? bestFor(current.difficulty) || 0 : null); audio.setSong(null); tune = pickTune(); overAt = 0; serverResult = null; bonus = 1; warned = -300;
+    input.clear(); view.reset(); if (mode !== 'tutorial') view.score.reset(kind === 'local' ? null : targets(), kind === 'blitz' && mode === 'play' ? bestFor(current.difficulty) || 0 : null); audio.setSong(null); tune = pickTune(); overAt = 0; serverResult = null; bonus = 1; warned = -300;
   }
   // A different tune from last time.
   const pickTune = () => { const others = BATTLE_SONGS.filter((s) => s !== tune); return others[Math.floor(Math.random() * others.length)]; };
@@ -442,6 +445,48 @@ export function createApp() {
   function togglePause() {
     if (app.mode === 'play') { app.mode = 'pause'; $('quit').textContent = kind === 'run' ? (run.perks.death && !run.cheated ? 'Give up (uses Cheat Death)' : 'Give up (ends the run)') : 'Quit match'; quitting = false; show('pause'); }
     else if (app.mode === 'pause') { app.mode = 'play'; show(null); }
+  }
+
+  // ---- two players on one screen -----------------------------------------
+  // seat: what each player holds: 'left' or 'right' (halves of the keyboard) or a controller's number. duel: the match-up.
+  let seat = [null, null], duel = null;
+  const seatKinds = () => { const keys = seat.filter((s) => typeof s === 'string').length; return seat.map((s) => (typeof s === 'string' && keys < 2 ? 'keys' : s)); }; // alone on the keyboard, you get all of it
+  // Two players at once, or one again. It decides the layout, and which buttons the boards name.
+  function together(on) { input.keys.sit(on ? seatKinds() : null); app.both = view.both = on ? [0, 1].map((i) => ({ POWER: input.keys.seatKey(i, 'POWER'), SPECIAL: input.keys.seatKey(i, 'SPECIAL'), cursor: input.keys.seats[i].cursor })) : null; }
+  function seats() { seat = [null, null]; app.mode = 'menu'; app.match = null; input.keys.sit(null); input.keys.padsPressed(); show('join'); paintSeats(); }
+  function paintSeats() {
+    const kinds = seatKinds(), both = seat.every((s) => s !== null);
+    $('joinHow').textContent = both ? 'Everyone is in.' : 'Press the bottom button on a controller to join. On a keyboard, press Space for the left side or Enter for the right side.';
+    [...$('joinSeats').children].forEach((box, i) => {
+      const k = kinds[i], g = box.querySelector('canvas').getContext('2d'), key = (a) => keyName(HALVES[k][a][0]); box.classList.toggle('in', k !== null); box.style.setProperty('--c', ['#3a8a4a', '#c2571a'][i]);
+      g.clearRect(0, 0, 40, 40); g.globalAlpha = k === null ? 0.25 : 1; joinIcon(g, k); g.globalAlpha = 1;
+      box.querySelector('p').textContent = k === null ? 'Waiting' : typeof k === 'number' ? `Controller ${k + 1}` : { keys: 'Keyboard', left: 'Keyboard, left', right: 'Keyboard, right' }[k];
+      box.querySelector('small').replaceChildren(...(k !== 'left' && k !== 'right' ? [] : [[k === 'left' ? 'WASD' : 'Arrows', 'move'], ...['SWAP', 'ROTATE', 'RAISE', 'POWER', 'SPECIAL'].map((a) => [key(a), title(a.toLowerCase()).toLowerCase()])].flatMap(([cap, does]) => { const c = document.createElement('kbd'); c.textContent = cap; return [c, does]; })));
+    });
+    $('joined').disabled = !both; if (both) $('joined').focus({ preventScroll: true }); else document.activeElement?.blur(); fit();
+  }
+  function joinIcon(g, k) { // a controller, or two rows of keys
+    const r = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+    if (typeof k === 'string') { r(2, 11, 36, 20, '#1e1728'); r(4, 13, 32, 14, '#e9e4f5'); r(4, 27, 32, 2, '#8d86a8'); for (let y = 0; y < 2; y++) for (let x = 0; x < 6; x++) r(6 + x * 5, 15 + y * 5, 3, 3, (k === 'left' && x > 2) || (k === 'right' && x < 3) ? '#c4bcd8' : '#5a4a8a'); r(12, 25, 16, 1, '#5a4a8a'); return; }
+    r(6, 11, 28, 16, '#1e1728'); r(2, 15, 9, 16, '#1e1728'); r(29, 15, 9, 16, '#1e1728'); r(8, 13, 24, 11, '#5a5470'); r(4, 17, 6, 12, '#5a5470'); r(30, 17, 6, 12, '#5a5470'); r(10, 17, 6, 2, '#e9e4f5'); r(12, 15, 2, 6, '#e9e4f5'); r(26, 14, 2, 2, '#ffc93d'); r(23, 17, 2, 2, '#5cc0ff'); r(29, 17, 2, 2, '#ff7a62'); r(26, 20, 2, 2, '#7ddb55');
+  }
+  function sitDown(who) { const free = seat.indexOf(null); if (free < 0) return $('joined').click(); if (seat.includes(who)) return; seat[free] = who; audio.play('bank', { chain: 1 + free * 2 }); paintSeats(); }
+  function standUp(who) { const i = seat.indexOf(who); if (i < 0) return false; seat[i] = null; if (i === 0 && seat[1] !== null) seat.reverse(); audio.play('move'); paintSeats(); return true; }
+  $('joined').onclick = () => { if (seat.every((s) => s !== null)) swapTo(() => pickBoth()); };
+  function pickBoth(second = false) {
+    const list = (bossOpen(progress) ? [...PLAYABLE, BOSS] : PLAYABLE).map((c) => c.id), first = duel?.[0] || mine, other = duel?.[1] || (first === 'jinx' ? 'pip' : 'jinx');
+    if (second) return choose({ list, id: other, title: 'Player 2, choose your character', bare: true, back: () => pickBoth(), done: (id) => { duel = [first, id]; startDuel(); } });
+    choose({ list, id: first, title: 'Player 1, choose your character', back: () => { show('join'); paintSeats(); }, done: (id) => { duel = [id, other]; pickBoth(true); } });
+  }
+  function startDuel(again = false) { kind = 'local'; if (!again) duel.wins = [0, 0]; hero = duel[0]; startBattle({ rival: duel[1], level: 1, difficulty: 'medium' }, 'Player 1 against Player 2'); }
+  function duelResult() {
+    const m = app.match, w = m.winner, [a, b] = m.boards.map((k) => k.stats); if (w !== 'draw') duel.wins[w]++;
+    app.mode = 'over'; runBest = false; together(false);
+    $('verdict').textContent = w === 'draw' ? 'Draw' : `Player ${w + 1} wins!`; $('detail').textContent = `Player 1 has won ${duel.wins[0]}, Player 2 has won ${duel.wins[1]}.`;
+    $('stats').innerHTML = [['', 'Player 1', 'Player 2'], ['Score', points(a.score), points(b.score)], ['Biggest combo', a.bestCombo, b.bestCombo], ['Longest chain', a.bestChain, b.bestChain]].map(([k, x, y]) => `<div class="duo"><dt>${k}</dt><dd>${x}</dd><dd>${y}</dd></div>`).join('');
+    $('again').textContent = 'Rematch'; $('toMenu').textContent = 'Change characters'; $('again').onclick = () => startDuel(true); $('toMenu').onclick = () => pickBoth(); $('backMenu').hidden = false;
+    $('starShow').hidden = $('rankRow').hidden = true; $('result').classList.remove('lost'); award = { won: true, who: w === 'draw' ? 0 : w, got: 0, rank: null, down: 0, step: 0, done: true };
+    show('result');
   }
 
   // ---- playing against people --------------------------------------------
@@ -548,6 +593,7 @@ export function createApp() {
     finish(runBest ? 'New best!' : survival ? 'Out of lives' : 'Time’s up!', lasted + (!old ? 'That is the score to beat.' : runBest ? `You beat your old best by ${points(me.score - old)}.` : me.score === old ? 'You matched your best exactly.' : `${points(old - me.score)} short of your best.`), true, { stars });
   }
   function result() {
+    if (kind === 'local') return duelResult();
     if (kind === 'blitz' && app.mode === 'play') return blitzResult();
     runBest = false;
     const w = serverResult ? serverResult.winner : app.match.winner, won = w === app.side, them = who(app.chars[1 - app.side]).name;
@@ -788,17 +834,17 @@ export function createApp() {
   for (const t of ['pointerdown', 'pointerup', 'keydown']) addEventListener(t, () => audio.unlock(), true);
   const away = () => { if (app.mode === 'play') togglePause(); };
   addEventListener('blur', away);
-  let hands = null; hands = controls({ $, all, app, keys: input.keys, view, audio, load, save, seen, reveal, scene, skip, back, away, pause: togglePause, nextLesson, spin, fit: () => fit(), busy: () => curtain.busy, since: () => performance.now() - shownAt,
+  let hands = null; hands = controls({ join: { down: sitDown, up: standUp, on: () => app.screen === 'join' }, $, all, app, keys: input.keys, view, audio, load, save, seen, reveal, scene, skip, back, away, pause: togglePause, nextLesson, spin, fit: () => fit(), busy: () => curtain.busy, since: () => performance.now() - shownAt,
     lit: (b) => { unpick(); if ('ask' in b.dataset) b.classList.add('picked'); fit(); }, // moving onto a line explains it, so one press opens it
     changed: (name) => { view.powerKey = name('POWER'); view.specialKey = name('SPECIAL'); powerHow(); $('coachQuit').textContent = hands?.keyed ? `Hold ${input.keys.padAt > input.keys.keyAt ? padName(1, input.keys.family) : 'Esc'} to quit` : 'Hold to quit'; if (lesson && lesson.step.type !== 'watch') { $('coachSay').dataset.text = line('say'); if ($('coachDo').textContent) $('coachDo').textContent = line('todo'); } } });
   $('exit').hidden = !globalThis.desktop; $('exit').onclick = () => globalThis.desktop.exit();
   document.addEventListener('visibilitychange', () => { audio.rest(document.hidden); if (document.hidden) away(); });
   // ---- the loop ----------------------------------------------------------
   function sounds(m) {
-    soundEvents(audio, m, app.side, app.chars);
+    soundEvents(audio, m, app.side, app.chars, !!app.both);
     if (m.tick < COUNTDOWN_TICKS && m.tick % (COUNTDOWN_TICKS / 3) === 1) audio.play('count');
     if (m.tick === COUNTDOWN_TICKS) audio.play('go');
-    if (m.winner !== null) { audio.setSong(null); const fell = m.boards.some((b, i) => view.falls(b, i, m)); if (fell) audio.play('collapse'); setTimeout(() => audio.play('slam'), 560); setTimeout(() => audio.play(m.winner === app.side ? 'win' : 'lose'), 900); const w = m.winner; if (typeof w === 'number' && !m.blitz) setTimeout(() => audio.voice(app.chars[w], { big: true, vol: 0.8 }), 1900); return; } // the winner calls out after the jingle
+    if (m.winner !== null) { audio.setSong(null); const fell = m.boards.some((b, i) => view.falls(b, i, m)); if (fell) audio.play('collapse'); setTimeout(() => audio.play('slam'), 560); setTimeout(() => audio.play(m.winner === app.side || app.both ? 'win' : 'lose'), 900); const w = m.winner; if (typeof w === 'number' && !m.blitz) setTimeout(() => audio.voice(app.chars[w], { big: true, vol: 0.8 }), 1900); return; } // the winner calls out after the jingle
     if (m.tick <= COUNTDOWN_TICKS) return;
     if (m.blitz?.seconds && m.left <= 600 && m.left % 60 === 0) audio.play('count'); // the last ten seconds
     // The music hurries as your stack climbs, and most of all while it is being forced up.
@@ -814,6 +860,7 @@ export function createApp() {
       online?.session.step(input.bits());
       if (m.tick === before && m.winner === null) return; // waiting for the other player
     } else if (curtain.busy) return; // nobody plays behind the curtain
+    else if (app.mode === 'play' && app.both) m.step(input.seat(0, m.boards[0]), input.seat(1, m.boards[1]));
     else if (app.mode === 'play') m.step(...app.bots.map((b, i) => (b ? b.update(m.boards[i]) : input.bits())));
     else if (app.mode === 'tutorial') {
       if (lesson.paused) return; // time stands still while the coach talks
@@ -838,9 +885,9 @@ export function createApp() {
     requestAnimationFrame(frame);
     owed = Math.min(owed + now - last, STEP * 5); last = now; // never fast-forward after a stall
     while (owed >= STEP - 0.5) { tick(); owed -= STEP; }
-    $('deck').hidden = !!app.screen || !input.enabled();
+    $('deck').hidden = !!app.screen || !input.enabled(); $('raise').hidden = !!app.both;
     $('stop').hidden = app.mode !== 'play'; // nobody pauses a match with somebody else
-    $('cast').hidden = !app.match?.boards[app.side].ready || view.peek > 0;
+    $('cast').hidden = !!app.both || !app.match?.boards[app.side].ready || view.peek > 0;
     if (app.mode === 'splash') {
       const t = (performance.now() - splash.at) / 1000;
       art.splash(splash, t);

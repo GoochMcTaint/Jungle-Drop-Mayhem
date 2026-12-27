@@ -94,7 +94,7 @@ export class ScoreBars {
       } else if (this.goals && i === info.side) {
         this.stars ||= [pixelStar(false), pixelStar(true)]; const d = Math.max(1, Math.round(h * 0.6 * dpr / 11)) * 11 / dpr;
         g.imageSmoothingEnabled = false; for (let k = 0; k < 3; k++) g.drawImage(this.stars[+(k < this.got)], snap(x + u * 2 + k * (d + 1)), snap(mid - d / 2 - 1), d, d); g.imageSmoothingEnabled = true;
-      } else v.label(this.best !== null && i !== info.side ? 'Your best' : i === info.side ? 'Score' : info.names[i], x + u * 3, mid, z, '#b9aede', 'left', null);
+      } else v.label(this.best !== null && i !== info.side ? 'Your best' : i === info.side && !v.both ? 'Score' : info.names[i], x + u * 3, mid, z, '#b9aede', 'left', null);
       if (this.goals && i === info.side) { // how far to the next star
         const [lo, hi] = [[0, this.goals[0]], this.goals][this.got - 1] || [0, 1], f = this.got > 2 ? 1 : Math.max(0, Math.min(1, (q.rolled - lo) / (hi - lo)));
         rect(x + u, y + h - u * 2, w - u * 2, u, '#15101f'); rect(x + u, y + h - u * 2, (w - u * 2) * f, u, this.got > 2 ? '#ffe788' : '#ffc93d');

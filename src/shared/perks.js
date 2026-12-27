@@ -3,7 +3,7 @@
 // To add a perk: give it a line or a tier here, have it set something in mods, and draw its icon in
 // src/client/icons.js.
 export const LINES = [
-  { id: 'bomb', name: 'Bigger Bombs', tiers: ['Bombs clear an area 5 wide and 3 tall.', 'Bombs clear an area 5 wide and 5 tall.', 'Bombs clear an area 7 wide and 5 tall.'], set: (m, t) => { m.bombW = [2, 2, 3][t - 1]; m.bombH = [1, 2, 2][t - 1]; } },
+  { id: 'bomb', name: 'Bigger Bombs', tiers: ['Bombs clear an area 5 wide and 3 tall.', 'Bombs clear an area 5 wide and 5 tall.', 'Bombs clear an area 5 wide and 7 tall.'], set: (m, t) => { m.bombW = 2; m.bombH = t; } },
   { id: 'chain', name: 'Chain Master', tiers: ['Chains score as if they were 1 link longer.', 'Chains score as if they were 2 links longer.'], set: (m, t) => { m.links = t; } },
   { id: 'ward', name: 'Stone Ward', tiers: ['Blocks the first stone sent at you each battle.', 'Blocks the first 2 stones sent at you each battle.', 'Blocks the first 4 stones sent at you each battle.'], set: (m, t) => { m.ward = [1, 2, 4][t - 1]; } },
   { id: 'heavy', name: 'Heavy Hitter', tiers: ['Stone you send is 1 block bigger.', 'Stone you send is 2 blocks bigger.', 'Stone you send is 4 blocks bigger.'], set: (m, t) => { m.heavy = [1, 2, 4][t - 1]; } },

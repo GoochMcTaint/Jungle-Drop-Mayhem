@@ -2,20 +2,23 @@ import { abilityOf, abilitiesOf } from '../shared/abilities.js';
 import { Match } from '../core/match.js';
 import { IDLE, FALL } from '../core/board.js';
 import { Bot } from '../ai/bot.js';
-import { BTN, TICKS_PER_SECOND, COUNTDOWN_TICKS, COLORS, ROWS, START_ROWS } from '../core/config.js';
+import { TICKS_PER_SECOND, COUNTDOWN_TICKS, COLORS, ROWS, START_ROWS } from '../core/config.js';
 import { OnlineClient } from '../net/client.js';
 import { RoomClient, findRoom } from '../net/room.js';
+import { StandIn } from '../net/standin.js';
 import { PLAYABLE, BOSS, who, canPlay } from '../shared/roster.js';
 import { battle, rivals, STAGES } from '../shared/campaign.js';
 import { newRun, cleanRun, roundBattle, roundDone, takePerk, goals, ROUNDS } from '../shared/adventure.js';
 import { LINES, perkName, perkText } from '../shared/perks.js';
 import { WAYS, blitzBattle, blitzGoals } from '../shared/blitz.js';
-import { starGoals, starsFor } from '../shared/stars.js';
+import { starGoals, starsFor, speedBonus } from '../shared/stars.js';
 import { rankOf, rankHint } from '../shared/rank.js';
 import { Lesson, STEPS, PARTS } from '../shared/lessons.js';
 import { Audio, soundEvents, BATTLE_SONGS } from './audio.js';
-import { ACTIONS, HALVES, Input, keyName, padName, goodPad, DEFAULT_KEYS, DEFAULT_PAD, upgradeKeys, upgradePad } from './input.js';
-import { Renderer, ENDING, FONT, uiScale } from './render.js';
+import { Input } from './input.js';
+import { controls, updater } from './controls.js';
+import { padName } from './keys.js';
+import { Renderer, ENDING, uiScale } from './render.js';
 import { MenuArt } from './title.js';
 import { Picker } from './pick.js';
 import { Stage } from './stage.js';
@@ -34,7 +37,7 @@ import { cleanProgress, battleDone, blitzDone, storyDone, bossOpen, bossBeaten, 
 import { HEAD } from './pixels.js';
 import { PALETTE, drawBlock } from './blocks.js';
 import { POWER_LOOK } from './sprites.js';
-import { pixelPower, pixelPerk, pixelStar, pixelRank, pixelButton, pixelCross } from './icons.js';
+import { pixelPower, pixelPerk, pixelStar, pixelRank, pixelGlyph } from './icons.js';
 import { paintStars, landed, showTime } from './starshow.js';
 import { endingOf, paintEnding } from './ending.js';
 import { SERVER_URL } from './settings.js';
@@ -47,19 +50,21 @@ const points = (n) => n.toLocaleString('en-US');
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 // Saved on this device. Everything still works when storage is unavailable.
-const load = (k, or) => { try { return JSON.parse(localStorage.getItem('stack-attack:' + k)) ?? or; } catch { return or; } };
-const save = (k, v) => { try { localStorage.setItem('stack-attack:' + k, JSON.stringify(v)); keep(); } catch { /* private mode */ } };
+// The desktop game and the phone game each keep saves under the name they first had, so that nobody loses theirs.
+const STORE = globalThis.desktop ? 'stack-attack:' : 'drop-rumble:';
+const load = (k, or) => { try { return JSON.parse(localStorage.getItem(STORE + k)) ?? or; } catch { return or; } };
+const save = (k, v) => { try { localStorage.setItem(STORE + k, JSON.stringify(v)); keep(); } catch { /* private mode */ } };
 let keeping = 0;
 const keep = () => { if (globalThis.desktop?.saved) { clearTimeout(keeping); keeping = setTimeout(globalThis.desktop.saved, 150); } }; // the desktop app writes to disk, once for several saves in a row
 
 export function createApp() {
-  const input = new Input(), view = new Renderer($('view')), art = new MenuArt(view), picker = new Picker(view, art), audio = new Audio(), stage = new Stage(view), curtain = new Curtain($('curtain'), audio, view.calm);
+  const view = new Renderer($('view')), input = new Input(view, () => app.match?.boards[app.side]), art = new MenuArt(view), picker = new Picker(view, art), audio = new Audio(), stage = new Stage(view), curtain = new Curtain($('curtain'), audio, view.calm);
   // mode: menu, splash, play, pause, online, over
   const app = {
     input, view, audio, mode: 'menu', screen: 'title', match: null, bots: [null, null], side: 0, names: ['', ''],
     togglePause,
   };
-  input.enabled = () => ['play', 'local', 'online', 'tutorial'].includes(app.mode);
+  input.enabled = () => ['play', 'online', 'tutorial'].includes(app.mode);
   let hero = load('hero', 'pip'), rival = load('rival', 'jinx'), level = load('level', 'medium');
    // who is playing: the profile's animal, or the one a story or adventure was started with
   const progress = cleanProgress(load('progress', null)), owned = (id) => progress.got.includes(id); // see src/shared/unlocks.js
@@ -74,73 +79,40 @@ export function createApp() {
   function record(table, key, score) { const old = best[table][key] || 0; if (score <= old) return false; best[table][key] = score; save('best', best); return true; }
   let kind = null; // campaign (Story), run (Adventure), cpu, player
   let run = null, setup = 'campaign'; // run: the Adventure being played, see src/shared/adventure.js. setup: which of the two the menus are for
-  let campaign = null, current = null; // current: { rival, skill, level, boost, boss }
+  let campaign = null, current = null; // current: { rival, skill, level, boss }
   let journey = null, walkedTo = ''; // the walk to the next rival, and the last one finished
-  let shownAt = 0, device = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys'; // device: what the player last used
+  let shownAt = 0;
   let overAt = 0, splash = null, online = null, serverResult = null, optionsFrom = 'title', profileFrom = 'title', tune = null;
   const popped = []; // the pop-outs open on the mode menu
 
   // ---- screens -----------------------------------------------------------
   const BACK = {
-    modes: () => (popped.length ? popIn() : toTitle()), powers: () => show(powersFrom), pick: () => { if (!picker.locked) choosing.back(); }, profile: () => show(profileFrom), welcome: () => toTitle(), perkPick: () => ($('perkCards').className === 'colors' ? pickPerk() : toTitle()), runEnd: () => toTitle(), join: () => popTo('versus', 'Vs. Local Player'), lobby: () => { hangUp(); popTo('versus', 'Vs. Online Player'); }, room: () => { online?.leave(); place = null; lobby(); },
+    modes: () => (popped.length ? popIn() : toTitle()), powers: () => show(powersFrom), pick: () => { if (!picker.locked) choosing.back(); }, profile: () => show(profileFrom), welcome: () => toTitle(), perkPick: () => ($('perkCards').className === 'colors' ? pickPerk() : toTitle()), runEnd: () => toTitle(), lobby: () => { hangUp(); popTo('versus', 'Vs. Online Player'); }, room: () => { online?.leave(); place = null; lobby(); },
     result: () => ($('backMenu').hidden ? $('toMenu') : $('backMenu')).click(),
-    options: () => show(optionsFrom), wiping: () => show('options'), bye: () => toTitle(), waiting: () => stopWaiting(), pause: () => togglePause(), ladder: () => toTitle(), scene: () => scene.stop(),
+    options: () => show(optionsFrom), wiping: () => show('options'), waiting: () => stopWaiting(), pause: () => togglePause(), ladder: () => toTitle(), scene: () => scene.stop(),
   };
 
   function show(id) {
-    popIn(0, false);
+    popIn(0, false); unpick();
     app.screen = id; shownAt = performance.now(); if (id !== 'result') tell(); // leaving before the news was told
     $('panel').hidden = !id;
     for (const s of $('panel').children) s.hidden = s.id !== id;
-    if (!id) { prompts(); document.activeElement?.blur(); return; }
-    prompts(); $('panel').scrollTop = 0; fit(); // the bar takes some of the height
-    if (id === 'title' || id === 'modes') { $(id).append($('toProfile')); const r = rankOf(progress.rank); $('meName').textContent = myName(); $('meRank').textContent = r.name; badge($('meBadge'), r); portrait($('mePic'), picture); topButton(); }
-    $('panel').querySelectorAll('.menu').forEach((s) => { if (!s.hidden) document.documentElement.style.setProperty('--head', `url(${headOf(hero)})`); }); prompts();
-    if (id === 'title') $('learn').classList.toggle('new', !load('learned', false)); // newcomers are pointed at the tutorial
+    input.clear(); view.peeking = false; if (!id) { document.activeElement?.blur(); return; }
+    if (id === 'modes') $('story').classList.add('picked'); // the default, already explained
+    $('panel').scrollTop = 0; fit();
+    if (id === 'title' || id === 'modes') { $(id).append($('toProfile')); const r = rankOf(progress.rank); $('meName').textContent = myName(); $('meRank').textContent = r.name; badge($('meBadge'), r); portrait($('mePic'), picture); }
+    if (id === 'title') $('learn').hidden = load('learned', false); // done once, it makes room
     const first = $(id).querySelector('[aria-pressed=true]:not([hidden])') || [...$(id).querySelectorAll('button,input')].find(seen);
     if (first?.tagName !== 'INPUT') first?.focus({ preventScroll: true });
-    prompts();
   }
 
-  // The hero's head marks the line you are on.
-  const heads = {}, headOf = (id) => heads[id] ||= copy(sprite(id, 'happy'), HEAD).toDataURL();
-  // ---- which key does what ----
-  // Pictures of a key or a controller button, for whatever the player is holding. n: 0 select, 1 back, 3 profile.
-  const KEYS = { 0: 'Enter', 1: 'Esc', 3: 'P' }, caps = {};
-  const keyLabel = (n) => (device === 'pad' ? padName(n, input.family) : KEYS[n]);
-  function keyArt(n) { // the same as a picture, to put on a button
-    const name = keyLabel(n), id = (device === 'pad' ? 'pad ' : 'key ') + name; if (caps[id]) return caps[id];
-    if (device === 'pad') return (caps[id] = `url(${pixelButton(name).toDataURL()})`);
-    const c = document.createElement('canvas'), g = c.getContext('2d'), font = `56px ${FONT}`; g.font = font; const w = Math.ceil(g.measureText(name).width); c.width = w + 36; c.height = 78;
-    g.fillStyle = '#1e1728'; g.fillRect(0, 0, c.width, 78); g.fillStyle = '#8d86a8'; g.fillRect(6, 6, c.width - 12, 66); g.fillStyle = '#e9e4f5'; g.fillRect(6, 6, c.width - 12, 57); g.font = font; g.fillStyle = '#1e1728'; g.fillText(name, 18, 54); return (caps[id] = `url(${c.toDataURL()})`);
-  }
-  // The button on this page that does the same as going back.
-  const backButton = () => { const s = $(app.screen); return { powers: $('powerGrid').lastElementChild, ladder: $('leaveLadder'), runEnd: $('runDone'), pause: $('resume'), waiting: $('cancelWait'), result: $('backMenu').hidden ? $('toMenu') : $('backMenu') }[app.screen] || s.querySelector('[data-back]'); };
-  // Puts the keys on the buttons, and lists along the bottom what can be done from here.
-  function prompts() {
-    const root = document.documentElement.style; root.setProperty('--key-go', keyArt(0)); root.setProperty('--key-back', keyArt(1)); document.body.classList.toggle('touch', device === 'touch');
-    if (reveal.open) $('revealGo').replaceChildren(...(device === 'touch' ? [] : [device === 'pad' ? pixelButton(padName(0, input.family)) : Object.assign(document.createElement('kbd'), { textContent: 'Space' })]), device === 'touch' ? 'Tap to continue' : 'Continue');
-    const page = !reveal.open && !lesson && !splash && device !== 'touch' && app.screen && $(app.screen); $('prompts').hidden = !page; $('game').classList.toggle('keyed', !!page); if (!page) return;
-    const at = document.activeElement, near = page.contains(at) ? at : null, back = BACK[app.screen] && backButton();
-    for (const b of $('panel').querySelectorAll('[data-key]')) if (b !== back) delete b.dataset.key;
-    if (back && !popped.length) back.dataset.key = 'back';
-    const item = (art, text) => { const s = document.createElement('span'); s.append(...art, text); return s; }, cap = (text) => Object.assign(document.createElement('kbd'), { textContent: text }), key = (n) => [device === 'pad' ? pixelButton(padName(n, input.family)) : cap(KEYS[n])], sides = [cap('◀'), cap('▶')], out = [];
-    const typing = isText(near), does = app.screen === 'pick' ? (choosing.foe ? 'Fight' : 'Choose') : app.screen === 'perkPick' ? 'Take it' : near?.closest('#keys') ? 'Change this control' : typing ? (near.readOnly ? 'Type' : near.form ? null : 'Done') : near?.type === 'range' || app.screen === 'powers' ? null : 'Select';
-    if (listening) out.push(item([], tab === 'pad' ? 'Press a button on the controller' : 'Press a key'));
-    else {
-      if (app.screen === 'pick') { out.push(item(sides, choosing.foe ? 'Rival' : 'Character')); }
-      else if (app.screen !== 'join' && app.screen !== 'scene') { out.push(item([pixelCross()], 'Move')); if (near?.type === 'range') out.push(item(sides, 'Adjust')); if (near?.id === 'thisItem') out.push(item(sides, 'Browse')); }
-      if (app.screen === 'scene') out.push(item(key(0), 'Next')); else if (app.screen === 'join') out.push(item(key(0), seat.includes(null) ? 'Join' : 'Choose characters')); else if (does && near) out.push(item(key(0), does));
-      if (BACK[app.screen]) out.push(item(key(1), popped.length ? 'Back' : back?.textContent.trim() || (app.screen === 'perkPick' && $('perkCards').className !== 'colors' ? 'Save and quit' : 'Back')));
-      if (app.screen === 'title') out.push(item(key(3), 'Profile')); // on the next page the button itself says so: the hints need the room
-    }
-    const tip = document.createElement('em'); tip.textContent = near?.dataset.tip || ''; $('prompts').replaceChildren(...out, tip);
-  }
   // Leaving one scene for another happens behind falling blocks. Moving between menus over the same scene does not.
   const swapTo = (change) => curtain.play(change);
+  const unpick = () => { for (const b of all('.picked')) b.classList.remove('picked'); };
   const SCENE = '#toProfile,#toOptions,#learn,#ready,#toPowers,[data-far],#runAgain,#runDone,#leaveLadder,#endDone,#roomPick,#fight,#again,#toMenu,#backMenu,#quit,#perkCards button';
   $('panel').addEventListener('click', (e) => { // pressed: hold the button's own action until the screen is covered
     const b = e.target.closest('button'); if (!b) return;
+    if ('ask' in b.dataset && !b.passing && !b.classList.contains('picked')) { e.stopPropagation(); e.preventDefault(); unpick(); b.classList.add('picked'); b.focus({ preventScroll: true }); audio.play('click'); return fit(); } // the first tap explains, the second goes ahead
     if (app.screen === 'result' && tell()) { award.done = true; e.stopPropagation(); e.preventDefault(); return; } // the prizes first, then on with it
     if (curtain.busy && !b.passing) { e.stopPropagation(); e.preventDefault(); return; }
     if (b.passing || curtain.calm || !b.matches(SCENE) || (b.id === 'quit' && kind === 'run' && !quitting) || (b.id === 'ready') || (b.closest('#perkCards') && performance.now() - shownAt < 350)) return;
@@ -153,54 +125,33 @@ export function createApp() {
     const was = mouseAt; mouseAt = [e.clientX, e.clientY]; if (e.pointerType !== 'mouse' || !was || (was[0] === e.clientX && was[1] === e.clientY)) return;
     const b = e.target.closest('.menu button'); if (b && document.activeElement !== b) b.focus({ preventScroll: true });
   });
-  $('panel').addEventListener('focusin', () => prompts());
   const seen = (el) => el.getClientRects().length > 0; // on screen. offsetParent would miss fixed ones, such as the profile button
-  // Nobody should have to scroll on a wide screen: a page that is too tall is shrunk until it fits.
+  // Pages that belong on one screen are shrunk until they fit.
   function fit() {
     const el = app.screen && $(app.screen);
     if (app.screen === 'result') { el.style.zoom = ''; for (let i = 0, z = 1; i < 9 && el.scrollHeight > el.clientHeight + 1; i++) el.style.zoom = z = Math.max(0.6, z * el.clientHeight / el.scrollHeight - 0.01); return; }
-    if (app.screen === 'pick') { const d = $('pickDemo'), p = $('panel'); d.style.height = ''; for (let i = 0; i < 3 && p.scrollHeight > p.clientHeight; i++) d.style.height = `${Math.max(70, d.offsetHeight - (p.scrollHeight - p.clientHeight) - 1)}px`; return; }
-    if (!el || el.classList.contains('menu') || app.screen === 'ladder' || app.screen === 'scene') return;
-    el.style.zoom = '';
-    if (innerWidth < innerHeight) return;
-    for (let i = 0, z = 1; i < 4; i++) { // narrower text wraps differently, so look again after each step
-      const over = el.getBoundingClientRect().height / uiScale() / ($('panel').clientHeight - 28);
-      if (over <= 1 || z <= 0.6) return;
-      z = Math.max(0.6, z / over - 0.004); el.style.zoom = z;
-    }
+    if (app.screen === 'pick') { const d = $('pickDemo'), p = $('panel'); d.style.height = ''; for (let i = 0; i < 3 && p.scrollHeight > p.clientHeight; i++) d.style.height = `${Math.max(70, d.offsetHeight - (p.scrollHeight - p.clientHeight) - 1)}px`; if (p.scrollHeight <= p.clientHeight + 1) { el.style.zoom = ''; return; } }
+    if (!el || (isText(document.activeElement) && !document.activeElement.readOnly)) return; // the keyboard may cover part of a page
+    const p = $('panel'); el.style.zoom = ''; for (let i = 0, z = 1; i < 9 && p.scrollHeight > p.clientHeight + 1 && z > 0.5; i++) el.style.zoom = z = Math.max(0.5, z * p.clientHeight / p.scrollHeight - 0.01);
   }
   addEventListener('resize', fit);
-  // Text boxes are only looked at until they are pressed: a Steam Deck brings up its keyboard for any box that can be typed in
-  // as soon as it is highlighted. Clicking, the select button, Enter or simply typing opens one; leaving it closes it.
-  const isText = (el) => el?.tagName === 'INPUT' && el.type !== 'range', editing = () => isText(document.activeElement) && !document.activeElement.readOnly;
-  function edit(el) { el.blur(); el.readOnly = false; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); prompts(); }
-  function doneEditing() { const el = document.activeElement; el.blur(); el.focus({ preventScroll: true }); prompts(); }
+  // Text boxes are only looked at until they are pressed, or the phone's keyboard would come up with the page.
+  const isText = (el) => el?.tagName === 'INPUT' && el.type !== 'range';
+  function edit(el) { el.blur(); el.readOnly = false; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }
   for (const el of $('panel').querySelectorAll('input')) if (isText(el)) {
     el.readOnly = true;
     el.addEventListener('click', () => { if (el.readOnly) edit(el); });
     el.addEventListener('blur', () => { el.readOnly = true; });
     el.addEventListener('keydown', (e) => {
       if (el.readOnly) { if (e.key === 'Enter') { e.preventDefault(); edit(el); } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) edit(el); }
-      else if (e.key === 'Escape' || (e.key === 'Enter' && !el.form)) { e.preventDefault(); e.stopPropagation(); doneEditing(); }
+      else if (e.key === 'Escape' || (e.key === 'Enter' && !el.form)) { e.preventDefault(); el.blur(); }
     });
   }
-  // On a controller the top face button opens the profile, and the button shows which one that is.
-  function topButton() { $('meTop').replaceChildren(...(device === 'pad' ? [pixelButton(padName(3, input.family))] : device === 'keys' ? [Object.assign(document.createElement('kbd'), { textContent: KEYS[3] })] : [])); quitButton(); }
-  // In the tutorial, holding the right face button for three seconds quits. The button fills up meanwhile.
-  const HOLD = 3000;
-  let heldFrom = 0;
-  function quitButton() { const b = $('coachQuit'); if (device === 'pad') b.replaceChildren('Hold ', pixelButton(padName(1, input.family)), ' to quit'); else { b.textContent = 'Quit'; if (device === 'keys') b.prepend(Object.assign(document.createElement('kbd'), { textContent: 'Esc' })); } b.style.setProperty('--held', 0); heldFrom = 0; }
-  function holdToQuit(down) {
-    if (!down) heldFrom = 0; else heldFrom ||= performance.now();
-    const f = down ? Math.min(1, (performance.now() - heldFrom) / HOLD) : 0; $('coachQuit').style.setProperty('--held', f);
-    if (f >= 1) { heldFrom = 0; endTutorial(false); }
-  }
-
-  function toTitle() { hangUp(); input.sit(null); app.both = null; walkedTo = ''; hero = mine; app.mode = 'menu'; app.match = null; audio.setSong('menu', 0); show('title'); }
+  function toTitle() { hangUp(); walkedTo = ''; hero = mine; app.mode = 'menu'; app.match = null; audio.setSong('menu', 0); show('title'); }
   stage.restart();
   function back() {
     if (curtain.busy) return;
-    const far = ['pick', 'join', 'powers', 'profile', 'options', 'ladder', 'perkPick', 'runEnd', 'lobby', 'room'].includes(app.screen) && !(app.screen === 'pick' && picker.locked) && !(app.screen === 'perkPick' && $('perkCards').className === 'colors'); // back across scenes
+    const far = ['pick', 'powers', 'profile', 'options', 'ladder', 'perkPick', 'runEnd', 'lobby', 'room'].includes(app.screen) && !(app.screen === 'pick' && picker.locked) && !(app.screen === 'perkPick' && $('perkCards').className === 'colors'); // back across scenes
     if (far) swapTo(() => BACK[app.screen]?.()); else BACK[app.screen]?.();
   }
 
@@ -234,7 +185,7 @@ export function createApp() {
   function chooseHero(back, done, online = false) { choose({ online, list: (bossOpen(progress) ? [...PLAYABLE, BOSS] : PLAYABLE).map((c) => c.id), id: mine, back, done: (id) => { mine = hero = id; save('hero', id); done(); } }); }
   function chooseRival() {
     kind = 'cpu'; hero = mine;
-    choose({ foe: true, title: `Choose your rival: ${title(level)}`, list: PLAYABLE.map((c) => c.id), id: rival, back: versusCpu, done: (id) => { rival = id; save('rival', id); startBattle({ rival, skill: { easy: 0, medium: 0.5, hard: 1 }[level], level: { easy: 0, medium: 1, hard: 2 }[level], boost: 0, difficulty: level }, `${title(level)} CPU`); } });
+    choose({ foe: true, title: `Choose your rival: ${title(level)}`, list: PLAYABLE.map((c) => c.id), id: rival, back: versusCpu, done: (id) => { rival = id; save('rival', id); startBattle({ rival, skill: { easy: 0, medium: 0.5, hard: 1 }[level], level: { easy: 0, medium: 1, hard: 2 }[level], difficulty: level }, `${title(level)} CPU`); } });
   }
   const versusCpu = () => chooseHero(() => popTo('versus', 'Vs. CPU', title(level)), chooseRival);
   function tellAbility(el, id, facing = false) { const a = abilityOf(id), b = document.createElement('b'); el.hidden = !a; if (a) { b.textContent = a.name; el.replaceChildren(b, ` ${facing ? a.against : a.about}`); } }
@@ -254,8 +205,7 @@ export function createApp() {
 
   // ---- profile and collectibles ------------------------------------------
   // The figure in the middle is the real sprite, dressed, so every change shows at once.
-  // A name the player typed wins, then their Steam name, then plain "Player".
-  const myName = () => { const n = load('name', ''); return (n && n !== 'Player' ? n : globalThis.desktop?.steamName || 'Player').trim().slice(0, 16); };
+  const myName = () => { const n = load('name', ''); return ((n && n !== 'Player' ? n : globalThis.desktop?.steamName) || 'Player').trim().slice(0, 16); };
   let page = 'me', cheer = 0, slot = SLOTS[0][0];
   const icons38 = Object.fromEntries(ITEMS.map((k) => [k.id, itemIcon(k.id)]));
   const shelf = () => [null, ...ITEMS.filter((k) => k.slot === slot)]; // null: nothing in this slot
@@ -288,7 +238,7 @@ export function createApp() {
   const pressPics = (box) => { for (const b of box.children) b.setAttribute('aria-pressed', b.dataset.id === picture); };
 
   // Saves progress, and shows anything it has just unlocked. True if there was something.
-  const reveal = new Reveal($, audio, view.calm, () => { const el = heldFocus; heldFocus = null; input.clear(); if (el?.isConnected && seen(el)) el.focus({ preventScroll: true }); prompts(); });
+  const reveal = new Reveal($, audio, view.calm, () => { const el = heldFocus; heldFocus = null; input.clear(); if (el?.isConnected && seen(el)) el.focus({ preventScroll: true }); });
   let heldFocus = null;
   function earned() {
     const fresh = claim(progress), pages = [], kindOf = (k) => (k.face ? 'Profile picture' : SLOTS.find(([s]) => s === k.slot)[1]), artOf = (k) => (k.face ? pictureArt(k.id) : icons38[k.id]); save('progress', progress);
@@ -299,7 +249,7 @@ export function createApp() {
     reveal.add(pages); return pages.length > 0;
   }
   // Opens once the player is on a page, never over the falling blocks or a battle.
-  function unveil() { if (reveal.open || !reveal.queue.length || curtain.busy || splash || !app.screen || app.screen === 'pause') return; heldFocus = document.activeElement; heldFocus?.blur(); reveal.next(); prompts(); }
+  function unveil() { if (reveal.open || !reveal.queue.length || curtain.busy || splash || !app.screen || app.screen === 'pause') return; heldFocus = document.activeElement; heldFocus?.blur(); reveal.next(); }
   function paintProfile() {
     const c = who(mine);
     for (const b of all('[data-tab]')) b.setAttribute('aria-pressed', b.dataset.tab === page);
@@ -311,9 +261,8 @@ export function createApp() {
     $('wearing').append(document.createElement('br'), `Collected ${collected(progress).join(' of ')}`); $('profile').classList.toggle('items', page !== 'me');
     $('tabMe').hidden = page !== 'me'; $('tabItems').hidden = page === 'me';
     paintRank($('myRank'), progress.rank);
-    const tops = [['Story', 'runs'], ['Adventure', 'adventure']].flatMap(([name, key]) => { const list = ['easy', 'medium', 'hard'].filter((d) => best[key][d]).map((d) => `${title(d)} ${points(best[key][d])}`); return list.length ? [`Best ${name}: ${list.join(', ')}`] : []; });
-    for (const [w, { name }] of Object.entries(WAYS)) { const list = ['easy', 'medium', 'hard'].filter((d) => best.blitz[`${w}|${d}`]).map((d) => `${title(d)} ${points(best.blitz[`${w}|${d}`])}`); if (list.length) tops.push(`Best Blitz, ${name}: ${list.join(', ')}`); }
-    $('myBest').replaceChildren(...(tops.length ? tops : ['No best scores yet.']).flatMap((s, i) => (i ? [document.createElement('br'), s] : [s])));
+    const cell = (text) => Object.assign(document.createElement('span'), { textContent: text }), tops = [['Story', best.runs, ''], ['Adventure', best.adventure, ''], ...Object.entries(WAYS).map(([w, { name }]) => [`Blitz, ${name}`, best.blitz, `${w}|`])];
+    $('myBest').replaceChildren(...['Best scores', 'Easy', 'Medium', 'Hard'].map(cell), ...tops.flatMap(([name, scores, key]) => [name, ...['easy', 'medium', 'hard'].map((d) => (scores[key + d] ? points(scores[key + d]) : '-'))].map(cell)));
     for (const b of $('slots').children) b.setAttribute('aria-pressed', b.dataset.slot === slot);
     const list = shelf(), item = list[at], locked = !!item && !owned(item.id), g = $('itemArt').getContext('2d'), empty = list.length < 2;
     g.clearRect(0, 0, 38, 38); if (item) { g.globalAlpha = locked ? 0.55 : 1; g.drawImage(icons38[item.id], 0, 0); g.globalAlpha = 1; }
@@ -340,10 +289,10 @@ export function createApp() {
   const bestFor = (d) => (setup === 'blitz' ? best.blitz[`${way}|${d}`] : best[setup === 'run' ? 'adventure' : 'runs'][d]);
   let way = '3'; // the kind of Blitz, see src/shared/blitz.js
   function blitz(difficulty) { kind = 'blitz'; hero = mine; startBattle(blitzBattle(hero, way, difficulty, Math.random()), `Blitz: ${WAYS[way].name}`); }
-  // ---- the pop-outs of the mode menu -------------------------------------
-  // Each game type opens beside its own line instead of on a page of its own, and so does whatever comes after that.
-  // An entry leads to another pop-out (more) or starts something (go), which leaves the menu.
-  const levels = (go, tip) => ['easy', 'medium', 'hard'].map((d) => ({ name: title(d), tip: tip ? tip(d) : bestFor(d) ? `Your best: ${points(bestFor(d))}` : 'No score yet.', go: () => go(d) }));
+  // ---- the lists behind the mode menu -------------------------------------
+  // Each game type opens a list in place of the menu, and so does whatever comes after that.
+  // An entry leads to another list (more) or starts something (go), which leaves the menu.
+  const levels = (go, tip) => ['easy', 'medium', 'hard'].map((d) => ({ name: title(d), tip: tip ? tip(d) : bestFor(d) ? `Your best: ${points(bestFor(d))}` : '', go: () => go(d) }));
   const journeys = (what, name) => () => {
     setup = what; const kept = savedGame();
     const fresh = () => levels((d) => chooseHero(() => (kept ? popTo(name, 'New game', title(d)) : popTo(name, title(d))), () => {
@@ -352,40 +301,39 @@ export function createApp() {
     }));
     if (!kept) return fresh();
     return [{ name: 'Continue', tip: `${who(kept.hero).name} on ${title(kept.level)}, ${what === 'run' ? `round ${kept.round + 1} of ${ROUNDS}` : `battle ${kept.stage + 1} of ${STAGES}`}.`, go: () => { if (what === 'run') { run = savedGame(); path(); } else { campaign = savedGame(); ladder(); } } },
-      { name: 'New game', tip: 'This replaces the game you have saved.', more: fresh }];
+      { name: 'New game', tip: 'This replaces the game you have saved.', ask: true, more: fresh }];
   };
-  const WAY_TIPS = { 3: 'It speeds up every minute. Overflowing costs you time.', 5: 'The longer round. It gets a lot faster by the end.', survival: 'No clock. Overflow three times and it is over.' };
   const POPS = {
     story: journeys('campaign', 'story'), adventure: journeys('run', 'adventure'),
-    blitz: () => ['3', '5', 'survival'].map((w) => ({ name: WAYS[w].name, tip: WAY_TIPS[w], more: () => { setup = 'blitz'; way = w; return levels((d) => chooseHero(() => popTo('blitz', WAYS[w].name, title(d)), () => blitz(d))); } })),
+    blitz: () => ['3', '5', 'survival'].map((w) => ({ name: WAYS[w].name, more: () => { setup = 'blitz'; way = w; return levels((d) => chooseHero(() => popTo('blitz', WAYS[w].name, title(d)), () => blitz(d))); } })),
     versus: () => [
-      { name: 'Vs. CPU', tip: 'Choose your rival and fight.', more: () => levels((d) => { level = d; save('level', d); versusCpu(); }, (d) => (best.cpu[d] ? `Best win: ${points(best.cpu[d])}` : 'No win yet.')) },
-      { name: 'Vs. Local Player', tip: 'Two players on this screen.', go: () => seats() },
-      { name: 'Vs. Online Player', tip: 'Open a lobby, join a friend, or find a match.', go: () => lobby() },
+      { name: 'Vs. CPU', more: () => levels((d) => { level = d; save('level', d); versusCpu(); }, (d) => (best.cpu[d] ? `Best win: ${points(best.cpu[d])}` : '')) },
+      { name: 'Vs. Online Player', go: () => lobby() },
     ],
   };
-  // popped: the open ones, outermost first, with the line each belongs to.
+  // popped: the open ones, outermost first, with the line each belongs to. Only the last one shows.
   function popOut(line, items) {
-    const box = document.createElement('div'), depth = line.closest('.fly') ? popped.findIndex((p) => p.box === line.closest('.fly')) + 1 : 0;
-    popIn(depth, false); line.classList.add('open'); line.setAttribute('aria-expanded', 'true');
-    box.className = 'fly'; box.role = 'group'; box.ariaLabel = line.firstChild.textContent;
-    box.append(...items.map((it) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'big'; b.append(it.name); b.dataset.tip = it.tip || ''; if (it.more) { b.dataset.more = ''; b.ariaExpanded = 'false'; } else b.dataset.far = ''; b.onclick = () => (it.more ? popOut(b, it.more()) : it.go()); return b; }));
-    $('modes').append(box); popped.push({ line, box });
-    const outer = line.closest('.fly'); box.style.left = `${outer ? outer.offsetLeft + outer.offsetWidth + 6 : 270}px`;
-    const at = (outer ? outer.offsetTop : 0) + line.offsetTop - 8; box.style.top = `${Math.max(-40, Math.min(at, $('modes').offsetHeight - box.offsetHeight + 14))}px`;
-    box.firstChild.focus({ preventScroll: true });
+    unpick();
+    const box = document.createElement('div'); box.className = 'fly'; box.role = 'group'; box.ariaLabel = line.dataset.name || line.firstChild.textContent;
+    const h = document.createElement('h2'); h.textContent = box.ariaLabel;
+    box.append(h, ...items.map((it) => entry(it.name, it.tip, () => (it.more ? popOut(box.querySelector(`[data-name="${it.name}"]`), it.more()) : it.go()), it.more ? 'more' : 'far', it.ask)), entry('Back', '', () => popIn()));
+    $('modes').append(box); popped.push({ line, box }); $('modes').classList.add('sub'); box.querySelector('button').focus({ preventScroll: true });
+  }
+  // ask: the tip is an explanation, shown on the first tap. Otherwise it is always there.
+  function entry(name, tip, press, kind, ask) {
+    const b = document.createElement('button'), s = document.createElement('small'); b.type = 'button'; b.className = 'big'; b.dataset.name = name; s.textContent = tip || ''; b.append(name, s); if (kind) b.dataset[kind] = ''; if (ask) b.dataset.ask = ''; b.onclick = press; return b;
   }
   // Closes back to a depth, by default the innermost one, and returns to the line it came from.
   function popIn(depth = popped.length - 1, focus = true) {
-    let last = null; while (popped.length > Math.max(0, depth)) { last = popped.pop(); last.box.remove(); last.line.classList.remove('open'); last.line.setAttribute('aria-expanded', 'false'); }
-    if (last && focus) last.line.focus({ preventScroll: true }); if (last) prompts();
+    unpick(); let last = null; while (popped.length > Math.max(0, depth)) { last = popped.pop(); last.box.remove(); }
+    $('modes').classList.toggle('sub', popped.length > 0); if (last && focus) { last.line.classList.add('picked'); last.line.focus({ preventScroll: true }); }
   }
   // The mode menu with these already open, for coming back to where you were.
   function popTo(id, ...names) {
     app.mode = 'menu'; app.match = null; show('modes'); popOut($(id), POPS[id]());
-    names.forEach((n, i) => { const b = [...popped.at(-1).box.children].find((k) => k.textContent === n); if (!b) return; if (i < names.length - 1) b.onclick(); else b.focus({ preventScroll: true }); });
+    names.forEach((n, i) => { const b = [...popped.at(-1).box.children].find((k) => k.dataset.name === n); if (!b) return; if (i < names.length - 1) b.onclick(); else b.focus({ preventScroll: true }); });
   }
-  for (const id of Object.keys(POPS)) { $(id).dataset.more = ''; $(id).ariaExpanded = 'false'; $(id).onclick = () => popOut($(id), POPS[id]()); }
+  for (const id of Object.keys(POPS)) { $(id).dataset.more = ''; $(id).onclick = () => popOut($(id), POPS[id]()); }
 
   // ---- Story and Adventure: walking  // ---- the story's scenes -------------------------------------------------
   const { OPENINGS, HALFWAY, FACEOFF, LAST_WORDS } = ART[ACTIVE], scene = new Cutscene($, stage, audio);
@@ -473,112 +421,57 @@ export function createApp() {
   // ---- playing against the CPU -------------------------------------------
   function startBattle(b, heading) {
     current = { ...b, heading };
-    const names = kind === 'local' ? ['Player 1', 'Player 2'] : [who(hero).name, who(b.rival).name];
     view.setStage([hero, b.rival], b.rival, [wear, []]);
-    splash = { wear, left: hero, right: b.rival, names: kind === 'local' ? names : null, heading, tricks: b.blitz ? [] : [hero, b.rival].map((id) => abilityOf(id)?.name), at: performance.now(), said: false };
+    splash = { wear, left: hero, right: b.rival, heading, tricks: [hero, b.rival].map((id) => abilityOf(id)?.name), at: performance.now(), said: false };
     app.mode = 'splash'; audio.setSong(null); show(null);
   }
   function beginBattle() {
     splash = null;
-    if (kind === 'local') {
-      input.sit(seatKinds()); app.both = [0, 1].map((i) => ({ POWER: input.seatKey(i, 'POWER'), SPECIAL: input.seatKey(i, 'SPECIAL') }));
-      return begin('local', new Match(seed(), { level: current.level, abilities: abilitiesOf(duel) }), [null, null], ['Player 1', 'Player 2'], 0);
-    }
-    begin('play', new Match(seed(), { ...current, abilities: current.blitz ? null : abilitiesOf([hero, current.rival]) }), [null, new Bot(current.skill, seed())], [who(hero).name, who(current.rival).name], 0);
+    begin('play', new Match(seed(), { ...current, abilities: abilitiesOf([hero, current.rival]) }), [null, new Bot(current.skill, seed())], [who(hero).name, who(current.rival).name], 0);
   }
   function begin(mode, match, bots, names, side) {
     Object.assign(app, { mode, match, bots, names, side });
     app.chars = side ? [view.stage.chars[1], view.stage.chars[0]] : view.stage.chars; // by board
-    input.clear(); view.reset(); powerKey(); if (mode !== 'tutorial') view.score.reset(mode === 'local' ? null : targets(), kind === 'blitz' && mode === 'play' ? bestFor(current.difficulty) || 0 : null); audio.setSong(null); tune = pickTune(); overAt = 0; serverResult = null;
+    input.clear(); view.reset(); if (mode !== 'tutorial') view.score.reset(targets(), kind === 'blitz' && mode === 'play' ? bestFor(current.difficulty) || 0 : null); audio.setSong(null); tune = pickTune(); overAt = 0; serverResult = null; bonus = 1; warned = -300;
   }
   // A different tune from last time.
   const pickTune = () => { const others = BATTLE_SONGS.filter((s) => s !== tune); return others[Math.floor(Math.random() * others.length)]; };
   // The points for two and three stars in the battle at hand.
   const targets = () => (app.mode === 'play' && kind === 'blitz' ? blitzGoals(current.way, current.difficulty) : app.mode === 'play' && kind === 'run' ? goals(run) : app.mode === 'play' && kind === 'campaign' ? starGoals(campaign.level, campaign.stage) : starGoals(app.mode === 'play' ? current.difficulty : 'medium', 3));
   let quitting = false;
-  let paused = 'play'; // which kind of match is waiting
   function togglePause() {
-    if (app.mode === 'play' || app.mode === 'local') { paused = app.mode; app.mode = 'pause'; $('quit').textContent = kind === 'run' ? (run.perks.death && !run.cheated ? 'Give up (uses Cheat Death)' : 'Give up (ends the run)') : 'Quit match'; quitting = false; show('pause'); }
-    else if (app.mode === 'pause') { app.mode = paused; input.clear(); show(null); }
-  }
-
-  // ---- two players on one screen -----------------------------------------
-  // seat: what each player holds: 'left' or 'right' (halves of the keyboard) or a controller's number. duel: the match-up.
-  let seat = [null, null], duel = null;
-  const seatKinds = () => { const keys = seat.filter((s) => typeof s === 'string').length; return seat.map((s) => (typeof s === 'string' && keys < 2 ? 'keys' : s)); }; // alone on the keyboard, you get all of it
-  function seats() { seat = [null, null]; app.mode = 'menu'; app.match = null; input.sit(null); input.padsPressed(); show('join'); paintSeats(); }
-  function paintSeats() {
-    const kinds = seatKinds(), both = seat.every((s) => s !== null);
-    $('joinHow').textContent = both ? 'Everyone is in.' : 'Press the bottom button on a controller to join. On a keyboard, press Space for the left side or Enter for the right side.';
-    [...$('joinSeats').children].forEach((box, i) => {
-      const k = kinds[i], g = box.querySelector('canvas').getContext('2d'), key = (a) => keyName(HALVES[k][a][0]); box.classList.toggle('in', k !== null); box.style.setProperty('--c', ['#3a8a4a', '#c2571a'][i]);
-      g.clearRect(0, 0, 40, 40); g.globalAlpha = k === null ? 0.25 : 1; joinIcon(g, k); g.globalAlpha = 1;
-      box.querySelector('p').textContent = k === null ? 'Waiting' : typeof k === 'number' ? `Controller ${k + 1}` : { keys: 'Keyboard', left: 'Keyboard, left', right: 'Keyboard, right' }[k];
-      box.querySelector('small').replaceChildren(...(k !== 'left' && k !== 'right' ? [] : [[k === 'left' ? 'WASD' : 'Arrows', 'move'], ...['SWAP', 'ROTATE', 'RAISE', 'POWER', 'SPECIAL'].map((a) => [key(a), title(a.toLowerCase()).toLowerCase()])].flatMap(([cap, does]) => { const c = document.createElement('kbd'); c.textContent = cap; return [c, does]; })));
-    });
-    $('joined').disabled = !both; if (both) $('joined').focus({ preventScroll: true }); else document.activeElement?.blur(); fit(); prompts();
-  }
-  function joinIcon(g, k) { // a controller, or two rows of keys
-    const r = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
-    if (typeof k === 'string') { r(2, 11, 36, 20, '#1e1728'); r(4, 13, 32, 14, '#e9e4f5'); r(4, 27, 32, 2, '#8d86a8'); for (let y = 0; y < 2; y++) for (let x = 0; x < 6; x++) r(6 + x * 5, 15 + y * 5, 3, 3, (k === 'left' && x > 2) || (k === 'right' && x < 3) ? '#c4bcd8' : '#5a4a8a'); r(12, 25, 16, 1, '#5a4a8a'); return; }
-    r(6, 11, 28, 16, '#1e1728'); r(2, 15, 9, 16, '#1e1728'); r(29, 15, 9, 16, '#1e1728'); r(8, 13, 24, 11, '#5a5470'); r(4, 17, 6, 12, '#5a5470'); r(30, 17, 6, 12, '#5a5470'); r(10, 17, 6, 2, '#e9e4f5'); r(12, 15, 2, 6, '#e9e4f5'); r(26, 14, 2, 2, '#ffc93d'); r(23, 17, 2, 2, '#5cc0ff'); r(29, 17, 2, 2, '#ff7a62'); r(26, 20, 2, 2, '#7ddb55');
-  }
-  function sitDown(who) { const free = seat.indexOf(null); if (free < 0) return $('joined').click(); if (seat.includes(who)) return; seat[free] = who; audio.play('bank', { chain: 1 + free * 2 }); paintSeats(); }
-  function standUp(who) { const i = seat.indexOf(who); if (i < 0) return false; seat[i] = null; if (i === 0 && seat[1] !== null) seat.reverse(); audio.play('move'); paintSeats(); return true; }
-  $('joined').onclick = () => { if (seat.every((s) => s !== null)) swapTo(() => pickBoth()); };
-  function pickBoth(second = false) {
-    const list = (bossOpen(progress) ? [...PLAYABLE, BOSS] : PLAYABLE).map((c) => c.id), first = duel?.[0] || mine, other = duel?.[1] || (first === 'jinx' ? 'pip' : 'jinx');
-    if (second) return choose({ list, id: other, title: 'Player 2, choose your character', bare: true, back: () => pickBoth(), done: (id) => { duel = [first, id]; startDuel(); } });
-    choose({ list, id: first, title: 'Player 1, choose your character', back: () => { show('join'); paintSeats(); }, done: (id) => { duel = [id, other]; pickBoth(true); } });
-  }
-  function startDuel(again = false) { kind = 'local'; if (!again) duel.wins = [0, 0]; hero = duel[0]; startBattle({ rival: duel[1], level: 1, boost: 0, difficulty: 'medium' }, 'Player 1 against Player 2'); }
-  function duelResult() {
-    const m = app.match, w = m.winner, [a, b] = m.boards.map((k) => k.stats); if (w !== 'draw') duel.wins[w]++;
-    app.mode = 'over'; runBest = false; input.sit(null); app.both = null;
-    $('verdict').textContent = w === 'draw' ? 'Draw' : `Player ${w + 1} wins!`; $('detail').textContent = `Player 1 has won ${duel.wins[0]}, Player 2 has won ${duel.wins[1]}.`;
-    $('stats').innerHTML = [['', 'Player 1', 'Player 2'], ['Score', points(a.score), points(b.score)], ['Biggest combo', a.bestCombo, b.bestCombo], ['Longest chain', a.bestChain, b.bestChain]].map(([k, x, y]) => `<div class="duo"><dt>${k}</dt><dd>${x}</dd><dd>${y}</dd></div>`).join('');
-    $('again').textContent = 'Rematch'; $('toMenu').textContent = 'Change characters'; $('again').onclick = () => startDuel(true); $('toMenu').onclick = () => pickBoth(); $('backMenu').hidden = false;
-    $('starShow').hidden = $('rankRow').hidden = true; $('result').classList.remove('lost'); award = { won: true, who: w === 'draw' ? 0 : w, got: 0, rank: null, down: 0, step: 0, done: true };
-    show('result');
+    if (app.mode === 'play') { app.mode = 'pause'; $('quit').textContent = kind === 'run' ? (run.perks.death && !run.cheated ? 'Give up (uses Cheat Death)' : 'Give up (ends the run)') : 'Quit match'; quitting = false; show('pause'); }
+    else if (app.mode === 'pause') { app.mode = 'play'; show(null); }
   }
 
   // ---- playing against people --------------------------------------------
-  // "192.168.1.20", "host:9000" and full ws:// addresses all work.
-  const address = (s) => { s = s.trim(); if (!s) return null; if (/^wss?:\/\//.test(s)) return s; return `ws://${/:\d+$/.test(s) ? s : s + ':8080'}`; };
-  const query = new URLSearchParams(location.search).get('server');
-  const net = { url: query === 'self' ? location.origin.replace(/^http/, 'ws') : address(query || SERVER_URL || load('server', '')), note: '' };
-  const direct = !!globalThis.claude?.use || !!globalThis.desktop?.room; // players link up without a match server, see src/net/room.js
+  const query = new URLSearchParams(location.search).get('server'), server = query === 'self' ? location.origin.replace(/^http/, 'ws') : query || SERVER_URL;
+  const direct = !!globalThis.claude?.use; // players link up without a match server, see src/net/room.js
   let place = null; // the lobby the player is in, as the other side sees it too
   const myLook = () => ({ char: mine, wear, pic: picture, rank: progress.rank });
   const note = (t) => { $('netStatus').textContent = t; $('netStatus').hidden = !t; };
 
   function lobby() {
     kind = 'player'; hero = mine; app.mode = 'menu'; app.match = null; show('lobby');
-    $('hostHere').hidden = !globalThis.desktop;
     if (online?.live) return connected();
-    $('connected').hidden = true; $('address').hidden = direct; fit();
-    if (direct) return connect(null);
-    $('server').value = (net.url || '').replace(/^ws:\/\/(.*):8080$/, '$1');
-    note('One computer runs the match server and everyone connects to it. Enter its address.');
-    if (net.url) connect(net.url);
+    offline(); if (direct || server) connect(server);
   }
-  function connected() { $('address').hidden = true; $('connected').hidden = false; $('quick').hidden = online.rated === false; note(direct ? 'Your friend needs this page open on their device too.' : net.note); paintLobbies([]); online.browse(); $('open').focus({ preventScroll: true }); fit(); }
+  // Nobody to link up with yet. Quick match works all the same, see src/net/standin.js.
+  const lobbies = (on) => { for (const el of $('connected').querySelectorAll('#open,#openQuiet,#byCode :is(input,button)')) el.disabled = !on; };
+  function offline() { lobbies(false); note('Lobbies are not open yet. Quick match is.'); $('lobbies').replaceChildren(Object.assign(document.createElement('p'), { textContent: 'Coming later.' })); $('quick').focus({ preventScroll: true }); fit(); }
+  function connected() { lobbies(true); note(direct ? 'Your friend needs this page open on their device too.' : ''); paintLobbies([]); online.browse(); $('open').focus({ preventScroll: true }); fit(); }
 
-  const CANNOT = 'This page could not link you to other players. You both need to be signed in to Claude, and your friend needs an invitation to this page. A public link cannot connect players.';
   let attempt = 0;
   async function connect(url) {
-    hangUp(); note('Connecting');
+    hangUp();
     let client, room = null;
     if (direct) {
-      const mine = ++attempt, slow = setTimeout(() => { if (mine === attempt && !online?.live && app.screen === 'lobby') note(CANNOT); }, 15000);
-      room = await findRoom();
-      if (mine !== attempt || app.screen !== 'lobby') return clearTimeout(slow);
-      if (!room) { clearTimeout(slow); return note(CANNOT); }
+      const mine = ++attempt; room = await findRoom(); if (mine !== attempt || app.screen !== 'lobby' || !room) return;
     }
     const make = (o) => (room ? new RoomClient(room, o) : new OnlineClient(url, o));
     try {
       client = online = make({ token: load('token', null), name: myName(), on: {
-        welcome: (m) => { client.live = true; if (!room) { net.url = url; save('token', m.token); save('server', url); } if (app.screen === 'lobby') connected(); },
+        welcome: (m) => { client.live = true; if (!room) save('token', m.token); if (app.screen === 'lobby') connected(); },
         lobbies: paintLobbies,
         room: (r) => {
           const was = place; place = r;
@@ -594,10 +487,10 @@ export function createApp() {
         closed: () => {
           const was = client.live; if (online === client) online = null;
           if (app.mode === 'online' && !serverResult) return finish('Connection lost', 'The match was not counted.');
-          place = null; if (['waiting', 'lobby', 'room'].includes(app.screen) || choosing?.online) { if (app.screen !== 'lobby') show('lobby'); $('connected').hidden = true; $('address').hidden = direct; note(direct ? CANNOT : was ? 'The match server closed the connection.' : 'Could not reach a match server at that address.'); }
+          place = null; if (['waiting', 'lobby', 'room'].includes(app.screen) || choosing?.online) { if (app.screen !== 'lobby') show('lobby'); offline(); }
         },
       } });
-    } catch { note('That address does not look right.'); }
+    } catch { offline(); }
   }
   function hangUp() { attempt++; online?.close(); online = place = null; }
 
@@ -610,17 +503,10 @@ export function createApp() {
       return b;
     }));
   }
-  $('address').onsubmit = (e) => { e.preventDefault(); const u = address($('server').value); if (u) connect(u); };
-  $('hostHere').onclick = async () => {
-    note('Starting a match server');
-    const r = await globalThis.desktop.host();
-    if (r.error) return note(r.error);
-    net.note = `You are the host. On the same network, others enter ${r.addresses.join(' or ') || 'this computer’s address'}.`;
-    connect(`ws://localhost:${r.port}`);
-  };
   $('byCode').onsubmit = (e) => { e.preventDefault(); const c = $('code').value.trim(); if (c) online?.join(c, myLook()); };
   $('open').onclick = () => online?.openLobby(myLook()); $('openQuiet').onclick = () => online?.openLobby(myLook(), false);
-  $('quick').onclick = () => { wait('Finding a match'); $('waitText').textContent = 'Looking for a player near your rating'; online?.queue(myLook()); };
+  $('quick').onclick = () => swapTo(() => chooseHero(lobby, quickMatch, true));
+  function quickMatch() { choosing = null; wait('Finding a match'); $('waitText').textContent = 'Looking for a player near your rank'; if (!online?.live || online.rated === false) { hangUp(); online = new StandIn({ on: { status: (t) => { $('waitText').textContent = t; audio.play('bank', { chain: 3 }); }, start: startOnline, end: (m) => { serverResult = m; } } }); } online.queue(myLook()); }
   // The lobby itself: the two of you, the score so far, and Ready. The match starts when both are.
   function showRoom() { app.mode = 'menu'; app.match = null; hero = mine; audio.setSong('menu', 0); show('room'); paintRoom(); ($('roomReady').disabled ? $('roomPick') : $('roomReady')).focus({ preventScroll: true }); }
   function paintRoom() {
@@ -634,7 +520,7 @@ export function createApp() {
     });
     $('roomNote').textContent = !foe ? (r.open ? 'Anyone can join from the list, or give a friend the code.' : 'Only people with the code can join.') : me.ready ? `Waiting for ${foe.name}.` : foe.ready ? `${foe.name} is ready when you are.` : 'The match starts when both of you are ready.';
     $('roomReady').textContent = me.ready ? 'Not ready' : 'Ready'; $('roomReady').disabled = !foe; $('roomPick').disabled = me.ready; $('roomInvite').hidden = !online?.invite;
-    if (had && foe) $('roomReady').focus({ preventScroll: true }); else if (!$('room').contains(document.activeElement) || document.activeElement.disabled) $(foe ? 'roomReady' : 'roomPick').focus({ preventScroll: true }); fit(); prompts();
+    if (had && foe) $('roomReady').focus({ preventScroll: true }); else if (!$('room').contains(document.activeElement) || document.activeElement.disabled) $(foe ? 'roomReady' : 'roomPick').focus({ preventScroll: true }); fit();
   }
   $('roomReady').onclick = () => online?.ready(!place.players[place.side].ready);
   $('roomInvite').onclick = () => online?.invite();
@@ -652,7 +538,8 @@ export function createApp() {
   }
 
   // ---- after a match -----------------------------------------------------
-  let runBest = false;
+  let warned = 0; // when the rival was last announced as nearly out
+  let runBest = false, bonus = 1; // bonus: what the speed of the last win multiplied its score by
   function blitzResult() {
     const m = app.match, me = m.boards[0].stats, level = current.difficulty, old = bestFor(level) || 0, survival = current.way === 'survival';
     const stars = starsFor(targets(), me.score); runBest = record('blitz', `${current.way}|${level}`, me.score);
@@ -661,7 +548,6 @@ export function createApp() {
     finish(runBest ? 'New best!' : survival ? 'Out of lives' : 'Time’s up!', lasted + (!old ? 'That is the score to beat.' : runBest ? `You beat your old best by ${points(me.score - old)}.` : me.score === old ? 'You matched your best exactly.' : `${points(old - me.score)} short of your best.`), true, { stars });
   }
   function result() {
-    if (app.mode === 'local') return duelResult();
     if (kind === 'blitz' && app.mode === 'play') return blitzResult();
     runBest = false;
     const w = serverResult ? serverResult.winner : app.match.winner, won = w === app.side, them = who(app.chars[1 - app.side]).name;
@@ -671,6 +557,7 @@ export function createApp() {
       if (serverResult.reason !== 'topout') detail = won ? 'Your opponent left.' : 'You were disconnected.';
       if (serverResult.rated) detail += ` Rating ${serverResult.rating} (${serverResult.change >= 0 ? '+' : ''}${serverResult.change}).`;
     }
+    const stats = app.match.boards[app.side].stats; bonus = won ? speedBonus(app.match.clock / TICKS_PER_SECOND) : 1; stats.score = Math.round(stats.score * bonus / 10) * 10; // everything below counts it
     const got = won ? starsFor(targets(), app.match.boards[app.side].stats.score) : 0, was = progress.rank, offline = app.mode === 'play';
     let end = null, go = null;
     if (offline) battleDone(progress, { won, stars: got, rival: current.rival, level: kind === 'campaign' ? campaign.level : kind === 'run' ? run.level : current.difficulty, stats: app.match.boards[app.side].stats, seconds: app.match.clock / TICKS_PER_SECOND });
@@ -703,7 +590,7 @@ export function createApp() {
     if (kind === 'run' && !wasOnline) extra.push(['Run score', points(run.score) + (runBest ? ', new best' : '')]);
     if (kind === 'cpu' && !wasOnline) { const fresh = won && record('cpu', current.level, me.score); extra.push([`Best win on ${title(level)}`, points(best.cpu[current.level] || 0) + (fresh ? ', new best' : '')]); }
     if (kind === 'blitz') extra.push([`Best on ${title(current.difficulty)}`, points(bestFor(current.difficulty) || 0)]);
-    $('stats').innerHTML = [['Score', points(me.score)], ...extra, ...(m.blitz ? [] : [['Time', mmss(Math.floor(m.clock / 60))]]), ['Biggest combo', me.bestCombo], ['Longest chain', me.bestChain]]
+    $('stats').innerHTML = [['Score', points(me.score)], ...(bonus > 1 && !m.blitz ? [['Speed bonus', `x${bonus}`]] : []), ...extra, ...(m.blitz ? [] : [['Time', mmss(Math.floor(m.clock / 60))]]), ['Biggest combo', me.bestCombo], ['Longest chain', me.bestChain]]
       .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
     const [a, b, go, leave] = wasOnline ? [place ? 'Back to the lobby' : 'Back to lobbies', 'Leave', () => (place ? showRoom() : lobby()), toTitle]
       : next ? ['Continue', 'Back to title', next, toTitle]
@@ -751,78 +638,14 @@ export function createApp() {
     el.oninput = put;
     el.onchange = () => { put(); save('volume', audio.volume); if (k === 'voice') audio.speak(hero); if (k === 'sound') audio.play('pop', { i: 3 }); };
   }
-  const saved = upgradeKeys(load('keys', null));
-  if (saved && Object.keys(DEFAULT_KEYS).every((a) => Array.isArray(saved[a]) && saved[a].length === 2)) input.setKeys(saved);
-  const savedPad = upgradePad(load('pad', null)); if (goodPad(savedPad)) input.pad = { ...DEFAULT_PAD, ...savedPad };
-  let tab = 'keys', listening = null; // { action, slot }: waiting for a new key or button
-  function padHint() {
-    const found = input.found();
-    if (!found) return 'This page is not allowed to read controllers. The downloaded game is.';
-    return found.length ? `Found: ${found.join(', ')}. Pick a button to change it.` : 'No controller found. Press any button on it. If you started the game from Steam, try turning Steam Input off for it.';
-  }
-  function paintKeys(focus) {
-    const pad = tab === 'pad', what = listening && ACTIONS.find((a) => a[0] === listening.action)[1].toLowerCase();
-    $('keyHint').textContent = listening ? `Press a ${pad ? 'controller button' : 'key'} for ${what}. ${pad ? 'Esc or a tap cancels.' : 'Tap the button again to cancel.'}`
-      : !pad ? 'Pick a key to change it. Left click also swaps and right click rotates.' : padHint();
-    for (const b of all('[data-device]')) b.setAttribute('aria-pressed', b.dataset.device === tab);
-    $('keys').className = tab;
-    $('keys').replaceChildren(...ACTIONS.map(([action, name]) => {
-      const row = document.createElement('div'), s = document.createElement('span'); s.textContent = name; row.append(s);
-      (pad ? [input.pad[action]] : input.keys[action]).forEach((code, slot) => {
-        const b = document.createElement('button'), on = listening?.action === action && listening.slot === slot, label = pad ? padName(code, input.family) : keyName(code);
-        b.type = 'button'; b.textContent = on ? 'Press' : label; b.className = on ? 'wait' : ''; b.dataset.key = action + slot; b.setAttribute('aria-label', pad ? `${name}: ${label}` : `${name}, key ${slot + 1}: ${label}`);
-        b.onclick = () => { listening = on ? null : { action, slot }; paintKeys(action + slot); };
-        row.append(b);
-      });
-      return row;
-    }));
-    fit();
-    if (focus) document.querySelector(`[data-key=${focus}]`)?.focus({ preventScroll: true });
-  }
-  paintKeys();
-  for (const b of all('[data-device]')) b.onclick = () => { tab = b.dataset.device; listening = null; paintKeys(); };
-  addEventListener('keydown', (e) => { // while listening, the next key goes to the binding and nowhere else
-    if (!listening) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    if (e.repeat || !e.code) return;
-    const { action, slot } = listening;
-    if (tab === 'pad') { if (e.code === 'Escape') { listening = null; paintKeys(action + slot); } return; }
-    listening = null;
-    input.bind(action, slot, e.code); save('keys', input.keys); paintKeys(action + slot);
-  }, true);
-  $('resetKeys').onclick = () => {
-    listening = null;
-    if (tab === 'pad') { input.pad = { ...DEFAULT_PAD }; save('pad', input.pad); } else { input.setKeys(structuredClone(DEFAULT_KEYS)); save('keys', input.keys); }
-    paintKeys();
-  };
-  const openOptions = (from) => () => { optionsFrom = from; listening = null; tab = device === 'pad' ? 'pad' : 'keys'; paintKeys(); show('options'); $('options').querySelector('input').focus({ preventScroll: true }); };
+  const openOptions = (from) => () => { optionsFrom = from; hands.open(); show('options'); if (hands.keyed) $('options').querySelector('input').focus({ preventScroll: true }); };
+  updater($, () => fit());
 
-  // Updates: only in the Steam Deck / Linux app. One button that walks through check, download and restart.
   $('version').textContent = VERSION;
-  const updates = globalThis.desktop?.update;
-  if (updates) {
-    const step = (note, text, next) => { $('updateNote').textContent = note; $('update').textContent = text; $('update').disabled = !next; $('update').onclick = next; fit(); if (next && app.screen === 'options' && document.activeElement === document.body) $('update').focus({ preventScroll: true }); };
-    const check = async () => {
-      step('Asking GitHub', 'Checking', null);
-      const r = await updates.check();
-      if (r.error) return step(r.error, 'Check again', check);
-      if (!r.version) return step('You have the newest version.', 'Check again', check);
-      step(`Version ${r.version} is out. Your progress is kept.`, `Update (${Math.round(r.size / 1e6)} MB)`, fetchIt);
-    };
-    const fetchIt = async () => {
-      step('Downloading. You can keep playing.', '0%', null);
-      const r = await updates.get();
-      if (r.error) return step(r.error, 'Try again', check);
-      step('The update is ready.', 'Restart now', () => updates.restart());
-    };
-    updates.onProgress((p) => { $('update').textContent = `${p}%`; });
-    $('updates').hidden = false; step('', 'Check for updates', check);
-  }
-
   // Starting over, as if the game had never been opened here.
   $('wipe').onclick = () => show('wiping');
   $('wipeNow').onclick = () => {
-    try { for (const k of Object.keys(localStorage)) if (k.startsWith('stack-attack:')) localStorage.removeItem(k); } catch { /* nothing was stored */ }
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith(STORE)) localStorage.removeItem(k); } catch { /* nothing was stored */ }
     globalThis.desktop?.saved?.(); location.reload();
   };
 
@@ -838,65 +661,49 @@ export function createApp() {
     $('powerArt').getAnimations?.().forEach((a) => a.cancel());
     if (!view.calm) $('powerArt').animate?.([{ transform: 'scale(.4)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'steps(5)' });
     $('powerName').textContent = p.name; $('powerTag').textContent = p.mine ? 'Helps you' : 'Hits your rival'; $('powerTag').className = p.mine ? 'good' : '';
-    $('powerAbout').textContent = p.about;
+    $('powerAbout').textContent = p.about; fit();
     for (const b of all('[data-power-cell]')) b.setAttribute('aria-pressed', b.dataset.powerCell === String(i));
   }
   $('powerGrid').replaceChildren(...POWER_LOOK.filter((p) => !p.secret).map((p, i) => {
     const b = document.createElement('button'), s = document.createElement('span'); b.type = 'button'; b.dataset.powerCell = i; b.style.setProperty('--c', p.deep);
     s.textContent = p.name; b.append(copy(icons[i]), s);
     b.onfocus = () => { if ($('powerInfo').dataset.power !== String(i)) audio.play('move', { vol: 1.6 }); showPower(i); };
-    b.onpointerenter = (e) => { if (e.pointerType === 'mouse') b.focus({ preventScroll: true }); };
     b.onclick = () => showPower(i);
     return b;
-  }), Object.assign(document.createElement('button'), { type: 'button', id: 'powersBack', textContent: 'Back', onclick: () => back() }));
+  }));
   let powersFrom = 'modes';
-  const powerHow = () => { $('powerHow').textContent = `Match beside a power tile to grab it, then ${how('POWER', 'press')} to use it.`; };
+  const powerHow = () => { $('powerHow').textContent = `Match beside a power tile to grab it, then ${view.powerKey ? `press ${view.powerKey}` : `double ${view.wide ? 'click' : 'tap'} the screen`} to use it.`; };
   const openPowers = (from) => () => { powersFrom = from; powerHow(); showPower(0); show('powers'); };
 
   // ---- tutorial ----------------------------------------------------------
   let lesson = null, typed = 0, shownStep = -1, nudgeFor = 0, spokeAt = 0, readyAt = 0; // readyAt: when the current line finished, 0 while it is still coming
-  const BUTTON = { SWAP: 'Swap', ROTATE: 'Rotate', RAISE: 'Raise', POWER: 'Power', SPECIAL: 'Special' };
-  // "press Z" with a keyboard, "tap Swap" on a touch screen, "press A" or "press Cross" on a controller.
-  const CLICK = { SWAP: ' or left-click', ROTATE: ' or right-click' };
-  function how(action, verb) { if (device === 'pad') return `${verb ? 'press ' : ''}${padName(input.pad[action], input.family)}`; return device === 'touch' ? `${verb ? 'tap ' : ''}${BUTTON[action]}` : `${verb ? 'press ' : ''}${keyName(input.keys[action][0] || input.keys[action][1])}${CLICK[action] || ''}`; }
-  const trick = () => abilityOf(hero) || abilityOf('jinx'); // Mossgrin has no special of his own to show
-  const words = (t) => t && t.replace(/\{(\w+)\}/g, (_, k) => (k === 'coach' ? who(coach).name : k === 'ability' ? trick().name : k === 'about' ? trick().about : k === 'move' ? (device === 'pad' ? 'the D-pad or left stick' : device === 'touch' ? 'the arrow buttons' : ['LEFT', 'RIGHT', 'UP', 'DOWN'].every((a) => input.keys[a][0]?.startsWith('Arrow')) ? (['KeyA', 'KeyD', 'KeyW', 'KeyS'].every((c, i) => input.keys[['LEFT', 'RIGHT', 'UP', 'DOWN'][i]][1] === c) ? 'the arrow keys or WASD' : 'the arrow keys') : ['LEFT', 'RIGHT', 'UP', 'DOWN'].map((a) => keyName(input.keys[a][0] || input.keys[a][1])).join(', ')) : how(k.toUpperCase()))).replace(/\bPress (Swap|Rotate|Raise|Power)\b/g, 'Tap $1').replace(/then press (Swap|Rotate)/g, 'then tap $1');
-  let coach = 'dozer', family = 'xbox';
-  // The button that uses a power-up, shown on the slot while one is held.
-  function powerKey() { const name = (a) => (device === 'touch' ? null : device === 'pad' ? padName(input.pad[a], input.family) : keyName(input.keys[a].find(Boolean))); view.powerKey = name('POWER'); view.specialKey = name('SPECIAL'); }
-  // Instructions follow whatever the player is holding, even if they switch halfway through.
-  function using(d) {
-    if (d === device && (d !== 'pad' || family === input.family)) return;
-    device = d; family = input.family; powerKey(); document.body.classList.toggle('pad', d === 'pad'); topButton();
-    if (lesson && lesson.step.type !== 'watch') { $('coachSay').dataset.text = words(lesson.step.say); if ($('coachDo').textContent) $('coachDo').textContent = words(lesson.step.todo); }
-    prompts(); fit(); powerHow(); if (app.screen === 'options' && !listening) paintKeys(document.activeElement?.dataset?.key);
-  }
-  addEventListener('pointerdown', (e) => using(e.pointerType === 'touch' ? 'touch' : 'keys'), true);
-  addEventListener('keydown', () => using('keys'), true);
-  addEventListener('keydown', (e) => { if (!reveal.open) return; e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat && ['Space', 'Enter', 'NumpadEnter', 'Escape'].includes(e.code)) reveal.press(); }, true); // nothing else hears it
+  const pupil = 'pip', coach = 'dozer'; // whoever the player's own character is: Pip's special shows its effect right away
+  const words = (t) => t && hands.fill(t).replace(/\{(\w+)\}/g, (_, k) => (k === 'ability' ? abilityOf(pupil).name : k === 'about' ? abilityOf(pupil).about : _));
+  const line = (what) => { const s = lesson.step, alt = hands.keyed ? s.keys : view.wide && s.wide; return words(alt?.[what] ?? s[what]); }; // said for whatever the player is holding
   function startTutorial() {
-    coach = hero === 'dozer' ? 'pip' : 'dozer'; kind = 'tutorial'; lesson = new Lesson((who(hero).ability || who('jinx').ability)); shownStep = -1;
-    view.setStage([hero, coach], coach, [wear, []]);
+    kind = 'tutorial'; lesson = new Lesson(who(pupil).ability); shownStep = -1;
+    view.setStage([pupil, coach], coach, [wear, []]);
     begin('tutorial', lesson.match, [null, null], ['You', who(coach).name], 0);
     audio.setSong('menu', 0); show(null); $('coach').hidden = false; paintLesson();
   }
   function endTutorial(done) {
-    if (done) { save('learned', true); progress.tutorial = true; earned(); }
-    $('coach').hidden = true; view.hint = view.guide = null; lesson = null; app.match = null; app.mode = 'menu'; show('title');
+    if (done || lesson.step.last) { // on the last page there is nothing left to learn, however it is left
+      save('learned', true); progress.tutorial = true; earned();
+    }
+    $('coach').hidden = true; view.hint = view.gesture = null; for (const id of ['eye', 'raise', 'cast', 'stop']) $(id).className = ''; lesson = null; app.match = null; app.mode = 'menu'; show('title');
   }
   function paintLesson() {
     if (shownStep === lesson.index) return;
     shownStep = lesson.index; const s = lesson.step;
-    input.clear(); typed = 0;
+    input.clear(); view.peeking = !!s.look || $('eye').classList.contains('down'); typed = 0; $('stop').hidden = true;
     view.hint = s.type === 'do' ? s.target || null : null;
-    const past = (k) => STEPS.slice(0, lesson.index + 1).some((x) => x[k]);
-    view.guide = { mine: past('arrive'), rival: past('rival'), you: !!s.you, from: view.guide?.from };
-    if (s.arrive) { view.arrive(); audio.power('launch'); }
+    for (const id of ['raise', 'eye', 'cast']) $(id).classList.remove('lit');
+    view.gesture = null;
     $('coach').classList.toggle('play', s.type !== 'read');
     if (s.type === 'watch') { typed = 1e6; return; } // keep the last words up while things play out
     $('coachPart').textContent = STEPS.slice(0, lesson.index + 1).findLast((x) => x.part).part;
     $('coachCount').textContent = `${lesson.part} of ${PARTS.length}`;
-    $('coachSay').dataset.text = words(s.say); $('coachDo').textContent = ''; $('coachNext').textContent = s.last ? 'Finish' : 'Next';
+    $('coachSay').dataset.text = line('say'); $('coachDo').textContent = ''; $('coachNext').textContent = s.last ? 'Finish' : 'Next';
     if (view.calm) typed = 1e6;
     readyAt = 0; $('coachNext').disabled = true; typeOn();
   }
@@ -907,12 +714,15 @@ export function createApp() {
     const now = performance.now(); typed += Math.min(3, (now - (was ? spokeAt : now)) * 0.07) + (was ? 0 : 1); spokeAt = now;
     const n = Math.min(t.length, Math.floor(typed)), rest = document.createElement('i'); rest.textContent = t.slice(n);
     el.replaceChildren(t.slice(0, n), rest);
-    if (n >= t.length) { el.textContent = t; if (lesson.step.todo) $('coachDo').textContent = words(lesson.step.todo); spoken(); return false; }
+    if (n >= t.length) { el.textContent = t; if (lesson.step.todo) $('coachDo').textContent = line('todo'); spoken(); return false; }
     if (Math.floor(typed / 4) !== Math.floor(was / 4)) audio.power('talk');
     return true;
   }
   // A line has to be said in full before anything the player presses counts, however fast they press.
-  function spoken() { if (readyAt) return; readyAt = performance.now(); input.clear(); $('coachNext').disabled = false; }
+  function spoken() {
+    if (readyAt) return; readyAt = performance.now(); input.clear(); $('coachNext').disabled = false;
+    const { show: what } = lesson.step; const buttons = { special: ['cast'], buttons: ['raise', 'eye'] }[what]; if (buttons) for (const id of buttons) $(id).classList.add('lit'); else view.gesture = what || null;
+  }
   const heard = () => readyAt > 0 && performance.now() - readyAt > 250;
   function nextLesson() {
     if (!lesson?.paused || !heard()) return;
@@ -927,16 +737,12 @@ export function createApp() {
     $('coach').classList.toggle('nudge', nudgeFor > 0 && nudgeFor % 12 < 7);
   }
   $('coachNext').onclick = nextLesson;
-  $('coachQuit').onclick = () => endTutorial(false);
   $('coach').addEventListener('click', (e) => { if (e.target.closest('button')) audio.play('click'); });
   $('learn').onclick = startTutorial;
 
   // ---- menu wiring -------------------------------------------------------
-  // What each mode is, shown for whichever button is pointed at or focused.
-  for (const box of all('.tips')) {
-    const tip = box.querySelector('.tip'), say = (e) => { const b = e.target.closest('button'); if (b) { tip.textContent = b.dataset.tip || ''; tip.style.setProperty('--at', `${b.offsetTop - 2}px`); } };
-    box.addEventListener('focusin', say); box.addEventListener('pointerover', say);
-  }
+  // What each mode is, under its name once it is tapped.
+  for (const b of all('#modes>[data-tip]')) b.dataset.ask = '', b.append(Object.assign(document.createElement('small'), { textContent: b.dataset.tip }));
   // The very first time, ask who is playing. Name and picture go to the profile, where they can be changed.
   $('start').onclick = () => (load('name', '') ? show('modes') : welcome());
   function welcome() {
@@ -945,7 +751,6 @@ export function createApp() {
   }
   $('ready').onclick = () => { save('picture', picture); save('name', $('newName').value.trim() || myName()); show('modes'); };
   $('toOptions').onclick = openOptions('title');
-  $('exit').onclick = () => { if (globalThis.desktop) globalThis.desktop.exit(); else show('bye'); };
   for (const b of all('[data-back]')) b.onclick = back;
   $('resume').onclick = togglePause;
   $('pauseOptions').onclick = openOptions('pause');
@@ -962,99 +767,45 @@ export function createApp() {
   };
   $('panel').addEventListener('click', (e) => { if (e.target.closest('button') && !e.target.closest('button').passing && !e.target.closest('#pick,#scene')) audio.play('click'); });
 
-  // Move focus to the nearest control in a direction.
-  function go(dx, dy) {
-    const list = [...$('panel').querySelectorAll('button,input')].filter((b) => seen(b) && !b.disabled && !(app.screen === 'pick' && b.closest('#pickRow,#pickStage'))), from = document.activeElement;
-    if (!list.includes(from)) return app.screen === 'pick' ? ($('confirm').focus(), dx && spin(dx)) : list[0]?.focus();
-    if (from.type === 'range' && dx) { from.value = +from.value + dx; from.oninput(); from.onchange(); return; }
-    if (app.screen === 'pick' && dy) { // back and choose, side by side
-      const stops = [$('pick').querySelector('[data-back]'), $('confirm')]; return stops[Math.max(0, Math.min(1, Math.max(0, stops.indexOf(from)) - dy))].focus();
-    }
-    if (app.screen === 'pick' && dx) return spin(dx); // left and right turn the line-up
-    if (from.id === 'thisItem' && dx) { browse(dx); return audio.play('click'); } // left and right flip through the items
-    if (dy && from.closest('.menu')) { // a list: one line at a time, however long the words are
-      const near = list.filter((b) => b.closest('.fly') === from.closest('.fly')); return near[near.indexOf(from) + dy]?.focus({ preventScroll: true });
-    }
-    if (dx > 0 && 'more' in from.dataset) return from.click(); // into the pop-out, and back out of it
-    if (from.closest('.fly')) return dx < 0 ? popIn() : undefined;
-    const c = (el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [x, y] = c(from);
-    let best = null, score = Infinity;
-    for (const el of list) {
-      const [a, b] = c(el), along = (a - x) * dx + (b - y) * dy, off = Math.abs((a - x) * dy) + Math.abs((b - y) * dx);
-      if (el !== from && along > 4 && along + off * 2.5 < score) { score = along + off * 2.5; best = el; }
-    }
-    best?.focus(); best?.scrollIntoView({ block: 'nearest' });
-  }
-  addEventListener('keydown', (e) => {
-    if (curtain.busy) return e.preventDefault();
-    if (app.mode === 'splash') { if (!e.repeat) skip(); return e.preventDefault(); }
-    if (app.mode === 'tutorial') {
-      if (e.code === 'Escape') return endTutorial(false);
-      if (e.code === 'Space' || e.code === 'Enter') e.preventDefault(); // or a focused button would be pressed as well
-      if (!e.repeat && lesson.paused && (e.code === 'Enter' || ['SWAP', 'POWER', 'ROTATE'].some((a) => input.is(a, e.code)))) { e.preventDefault(); nextLesson(); }
-      return;
-    }
-    const typing = isText(e.target) && !e.target.readOnly;
-    if (!typing && !e.repeat && input.is('PAUSE', e.code) && (app.mode === 'play' || app.mode === 'local' || (app.mode === 'pause' && app.screen === 'pause'))) { e.preventDefault(); return togglePause(); }
-    if ($('panel').hidden) return;
-    if (app.screen === 'join' && !e.repeat) { // the two sides of the keyboard join here
-      const side = { Space: 'left', Enter: 'right', NumpadEnter: 'right' }[e.code]; if (side) { e.preventDefault(); return sitDown(side); }
-      if (e.code === 'Escape' && (standUp('right') || standUp('left'))) return;
-    }
-    if (e.code === 'Escape') return back();
-    if (app.screen === 'scene') { if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); if (!e.repeat) scene.press(); } return; }
-    if (e.code === 'KeyP' && (app.screen === 'title' || app.screen === 'modes') && !e.repeat) return $('toProfile').click();
-    const d = { ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowUp: [0, -1], KeyD: [1, 0], KeyS: [0, 1], KeyA: [-1, 0], KeyW: [0, -1] }[e.code];
-    if (!d || (typing && (d[0] || e.code.startsWith('Key'))) || e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault(); go(...d);
-  });
-  addEventListener('keyup', (e) => { if (app.mode === 'tutorial' && e.code === 'Space') e.preventDefault(); });
+  // ---- the buttons in a match ----
+  for (const id of ['stop', 'raise', 'eye']) $(id).append(pixelGlyph(id));
+  // Peek and raise work for as long as they are held.
+  const hold = (id, set) => { const b = $(id), on = (e) => { e.preventDefault(); if (!input.enabled()) return; try { b.setPointerCapture(e.pointerId); } catch { /* already gone */ } b.classList.add('down'); set(true); }, off = () => { b.classList.remove('down'); set(false); }; b.addEventListener('pointerdown', on); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, off); b.addEventListener('contextmenu', (e) => e.preventDefault()); };
+  hold('eye', (on) => { if (lesson?.step.look) return; if (on !== view.peeking) audio.play('swap', {}); view.peeking = on; input.letGo(); });
+  let quitTimer = 0; hold('coachQuit', (on) => { clearTimeout(quitTimer); if (on) quitTimer = setTimeout(() => endTutorial(false), 2000); }); // as long as the button takes to fill, in style.css
+  $('coachQuit').addEventListener('held', () => { clearTimeout(quitTimer); $('coachQuit').classList.add('down'); quitTimer = setTimeout(() => endTutorial(false), 2000); }); $('coachQuit').addEventListener('let', () => { clearTimeout(quitTimer); $('coachQuit').classList.remove('down'); }); // the same from a key or a controller
+  hold('raise', (on) => { input.raising = on; });
+  $('cast').addEventListener('pointerdown', (e) => { e.preventDefault(); input.special(); });
+  $('stop').onclick = () => { audio.play('click'); togglePause(); };
+  // The phone's back button. Returns false when there is nothing left to go back to.
+  globalThis.goBack = () => {
+    if (app.mode === 'tutorial') return true; else if (reveal.open) reveal.press(); else if (app.mode === 'play') togglePause(); else if (app.mode === 'online' || app.mode === 'splash' || curtain.busy) return true; else if (app.screen === 'title') return false; else back();
+    return true;
+  };
   const skip = () => { if (splash && !curtain.busy && performance.now() - splash.at > 500) swapTo(beginBattle); };
   $('view').addEventListener('pointerdown', () => { if (app.mode === 'splash') skip(); });
   $('panel').addEventListener('pointerdown', () => { if (app.screen === 'scene' && !curtain.busy) scene.press(); });
   for (const t of ['pointerdown', 'pointerup', 'keydown']) addEventListener(t, () => audio.unlock(), true);
-  const away = () => { if (app.mode === 'play' || app.mode === 'local') togglePause(); };
+  const away = () => { if (app.mode === 'play') togglePause(); };
   addEventListener('blur', away);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
-  addEventListener('gamepadconnected', () => { input.readPad(); if (app.screen === 'options' && !listening) paintKeys(document.activeElement?.dataset?.key); });
-  addEventListener('gamepaddisconnected', (e) => { if (app.screen === 'join') standUp(e.gamepad?.index); if (app.screen === 'options' && !listening) paintKeys(document.activeElement?.dataset?.key); if (device === 'pad' || app.mode === 'local') away(); });
-  // Menus always use the bottom button to choose and the right one to go back, whatever the game buttons are.
-  function padMenus() {
-    const { fresh: down, move: turn, any } = input.padPressed(), fresh = curtain.busy ? 0 : down, move = curtain.busy ? 0 : turn, hit = (i) => i !== null && fresh >> i & 1;
-    if (any) using('pad');
-    if (app.screen === 'join' && !curtain.busy) { for (const [n, b] of input.padsPressed()) { audio.unlock(); if (b & 1) sitDown(n); else if (b & 2 && !standUp(n)) back(); } if (!move) return; }
-    if (app.mode === 'tutorial' && device === 'pad') holdToQuit(input.menuWas >> 1 & 1);
-    if (!fresh && !move) return;
-    audio.unlock();
-    if (reveal.open) return hit(0) || hit(1) || hit(input.pad.SWAP) ? reveal.press() : undefined;
-    if (listening) {
-      if (!fresh) return;
-      const { action, slot } = listening; listening = null;
-      if (tab === 'pad') { input.bindPad(action, 31 - Math.clz32(fresh)); save('pad', input.pad); }
-      return paintKeys(action + slot);
-    }
-    if (app.mode === 'splash') return fresh ? skip() : undefined;
-    if (app.mode === 'tutorial') { if (hit(0) || hit(input.pad.SWAP)) nextLesson(); return; }
-    if (hit(input.pad.PAUSE) && (app.mode === 'play' || app.mode === 'local' || app.screen === 'pause')) return togglePause();
-    if ($('panel').hidden) return;
-    if ((app.screen === 'result' || app.screen === 'perkPick') && performance.now() - shownAt < 600) return; // still mashing from the match
-    if (move & BTN.LEFT) go(-1, 0); if (move & BTN.RIGHT) go(1, 0); if (move & BTN.UP) go(0, -1); if (move & BTN.DOWN) go(0, 1);
-    if (hit(3) && (app.screen === 'title' || app.screen === 'modes')) return $('toProfile').click();
-    if (editing() && (hit(0) || hit(1))) doneEditing(); else if (hit(0)) document.activeElement?.click(); else if (hit(1)) back();
-  }
-
+  let hands = null; hands = controls({ $, all, app, keys: input.keys, view, audio, load, save, seen, reveal, scene, skip, back, away, pause: togglePause, nextLesson, spin, fit: () => fit(), busy: () => curtain.busy, since: () => performance.now() - shownAt,
+    lit: (b) => { unpick(); if ('ask' in b.dataset) b.classList.add('picked'); fit(); }, // moving onto a line explains it, so one press opens it
+    changed: (name) => { view.powerKey = name('POWER'); view.specialKey = name('SPECIAL'); powerHow(); $('coachQuit').textContent = hands?.keyed ? `Hold ${input.keys.padAt > input.keys.keyAt ? padName(1, input.keys.family) : 'Esc'} to quit` : 'Hold to quit'; if (lesson && lesson.step.type !== 'watch') { $('coachSay').dataset.text = line('say'); if ($('coachDo').textContent) $('coachDo').textContent = line('todo'); } } });
+  $('exit').hidden = !globalThis.desktop; $('exit').onclick = () => globalThis.desktop.exit();
+  document.addEventListener('visibilitychange', () => { audio.rest(document.hidden); if (document.hidden) away(); });
   // ---- the loop ----------------------------------------------------------
   function sounds(m) {
-    soundEvents(audio, m, app.side, app.chars, !!app.both);
+    soundEvents(audio, m, app.side, app.chars);
     if (m.tick < COUNTDOWN_TICKS && m.tick % (COUNTDOWN_TICKS / 3) === 1) audio.play('count');
     if (m.tick === COUNTDOWN_TICKS) audio.play('go');
-    if (m.winner !== null) { audio.setSong(null); const fell = m.boards.some((b, i) => view.falls(b, i, m)); if (fell) audio.play('collapse'); setTimeout(() => audio.play('slam'), 560); setTimeout(() => audio.play(m.winner === app.side || app.both ? 'win' : 'lose'), 900); const w = m.winner; if (typeof w === 'number' && !m.blitz) setTimeout(() => audio.voice(app.chars[w], { big: true, vol: 0.8 }), 1900); return; } // the winner calls out after the jingle
+    if (m.winner !== null) { audio.setSong(null); const fell = m.boards.some((b, i) => view.falls(b, i, m)); if (fell) audio.play('collapse'); setTimeout(() => audio.play('slam'), 560); setTimeout(() => audio.play(m.winner === app.side ? 'win' : 'lose'), 900); const w = m.winner; if (typeof w === 'number' && !m.blitz) setTimeout(() => audio.voice(app.chars[w], { big: true, vol: 0.8 }), 1900); return; } // the winner calls out after the jingle
     if (m.tick <= COUNTDOWN_TICKS) return;
     if (m.blitz?.seconds && m.left <= 600 && m.left % 60 === 0) audio.play('count'); // the last ten seconds
     // The music hurries as your stack climbs, and most of all while it is being forced up.
     const home = who(view.stage.home), me = m.boards[app.side], high = me.grid.findLastIndex((r) => r.some((k) => k && (k.g ? k.s !== FALL : k.s === IDLE))) + 1;
     audio.setSong(home === BOSS ? 'boss' : tune, home === BOSS ? 0 : home.key);
-    audio.aim = me.surge ? 1 : Math.max(0, Math.min(1, (high - START_ROWS - 1) / (ROWS - START_ROWS - 3)));
+    const rival = 1 - app.side; if (view.near[rival] === 21 && m.boards[rival].danger && m.tick - warned > 300) { warned = m.tick; audio.play('bank', { chain: 5 }); } // time to finish it
+    audio.aim = me.surge || view.losing(rival) ? 1 : Math.max(0, Math.min(1, (high - START_ROWS - 1) / (ROWS - START_ROWS - 3)));
   }
   function tick() {
     const m = app.match;
@@ -1063,22 +814,21 @@ export function createApp() {
       online?.session.step(input.bits());
       if (m.tick === before && m.winner === null) return; // waiting for the other player
     } else if (curtain.busy) return; // nobody plays behind the curtain
-    else if (app.mode === 'local') m.step(input.seatBits(0), input.seatBits(1));
-    else if (app.mode === 'play') m.step(...app.bots.map((b, i) => (b ? b.update(m.boards[i]) : held())));
+    else if (app.mode === 'play') m.step(...app.bots.map((b, i) => (b ? b.update(m.boards[i]) : input.bits())));
     else if (app.mode === 'tutorial') {
       if (lesson.paused) return; // time stands still while the coach talks
-      const at = m.tick; const bits = input.bits(); const flying = view.arriving; lesson.tick((readyAt && !flying) || lesson.step.type === 'watch' ? bits : 0);
+      const at = m.tick, bits = input.bits(); lesson.tick(readyAt || lesson.step.type === 'watch' ? bits : 0);
       if (lesson.saw('swap')) view.hint = null; // done with those: let the match be seen
+      if (['bomb', 'launch'].some((k) => lesson.saw(k))) view.gesture = null; else if (lesson.saw('ability')) $('cast').classList.remove('lit');
       if (lesson.nudge) { nudgeFor = 40; audio.power('stuck'); }
       if (m.tick === at) return;
     } else return;
-    const flew = view.arriving; view.collect(m); tally(); if (flew && !view.arriving) audio.play('thud', { size: 6 });
+    view.collect(m); tally();
     if (app.mode === 'tutorial') { soundEvents(audio, m, 0, app.chars); for (const b of m.boards) b.events = []; return paintLesson(); }
     if (!overAt) sounds(m); // the match keeps drawing after it ends, but its last sounds play once
     for (const b of m.boards) b.events = []; // handled
     if (m.winner !== null && !overAt) overAt = performance.now();
   }
-  const held = () => input.bits();
   // A soft tick for each point that lands in your score, and a chord when a chain's multiplier is banked.
   function tally() { const t = view.tally; if (t.n) audio.play('tally', { i: t.step }); if (t.chain) audio.play('bank', { chain: t.chain }); t.n = t.chain = 0; }
 
@@ -1088,7 +838,9 @@ export function createApp() {
     requestAnimationFrame(frame);
     owed = Math.min(owed + now - last, STEP * 5); last = now; // never fast-forward after a stall
     while (owed >= STEP - 0.5) { tick(); owed -= STEP; }
-    padMenus();
+    $('deck').hidden = !!app.screen || !input.enabled();
+    $('stop').hidden = app.mode !== 'play'; // nobody pauses a match with somebody else
+    $('cast').hidden = !app.match?.boards[app.side].ready || view.peek > 0;
     if (app.mode === 'splash') {
       const t = (performance.now() - splash.at) / 1000;
       art.splash(splash, t);
@@ -1096,8 +848,8 @@ export function createApp() {
       if (t > 4 && !curtain.busy) swapTo(beginBattle);
     } else if (app.screen === 'powers' || app.screen === 'perkPick') art.wall();
     else if (app.screen === 'result') stage.podium(app.chars[award?.who ?? app.side], award?.who ? [] : wear, award?.won, (now - shownAt) / 1000);
-    else if (app.match && ['play', 'local', 'pause', 'online', 'over', 'tutorial'].includes(app.mode)) { view.draw(app.match, app); if (lesson) drawCoach(now); }
-    else if (['title', 'modes'].includes(app.screen)) stage.title(hero, wear);
+    else if (app.match && ['play', 'pause', 'online', 'over', 'tutorial'].includes(app.mode)) { view.draw(app.match, app); if (lesson) drawCoach(now); }
+    else if (['title', 'modes'].includes(app.screen)) stage.title();
     else if (app.screen === 'scene') scene.draw(now);
     else if (app.screen === 'ladder') walk(now);
     else if (app.screen === 'pick') { const { x, y, width: w, height: h } = $('pickStage').getBoundingClientRect(); picker.draw({ x, y, w, h }); if (!$('pickDemo').hidden) picker.demo($('pickDemo')); }
@@ -1107,11 +859,12 @@ export function createApp() {
     if (app.screen === 'result' && award) paintAward(now);
     if (app.screen === 'runEnd') { if ($('runHero').dataset.won && now - cheer > 1500) cheer = now; drawModel(now, 'runHero', hero); }
     if (app.screen === 'ending') paintEnding($('endArt').getContext('2d'), hero, view.calm ? 0 : (now - shownAt) / 1000, wear);
-    unveil(); reveal.frame(); curtain.frame(now);
+    hands.frame(); unveil(); reveal.frame(); curtain.frame(now);
     if (!splash) audio.update();
-    if (overAt && now - overAt > (view.calm ? 1500 : ENDING) && (app.mode === 'play' || app.mode === 'local' || (app.mode === 'online' && serverResult))) { if (curtain.calm) { overAt = 0; result(); } else if (!curtain.busy) swapTo(() => { overAt = 0; result(); }); }
+    if (overAt && now - overAt > (view.calm ? 1500 : ENDING) && (app.mode === 'play' || (app.mode === 'online' && serverResult))) { if (curtain.calm) { overAt = 0; result(); } else if (!curtain.busy) swapTo(() => { overAt = 0; result(); }); }
   }
 
+  $('revealGo').textContent = 'Tap to continue';
   toTitle();
   document.fonts?.load('20px "Stack Pixel"').catch(() => {});
   requestAnimationFrame(frame);

@@ -1,7 +1,8 @@
 // Every gameplay number lives here. The engine runs at a fixed 60 ticks/second.
 export const TICKS_PER_SECOND = 60;
-export const COLS = 8;
-export const ROWS = 16;
+// Six wide, so that a tile on a phone is about as big as a fingertip, and as tall as the screen allows at that size.
+export const COLS = 6;
+export const ROWS = 13;
 export const HIDDEN_ROWS = 4; // space above the visible board where garbage enters
 export const START_ROWS = 4;
 export const MATCH_MIN = 3; // blocks in a line needed to clear
@@ -24,7 +25,7 @@ export const TIMINGS = {
 };
 export const RULES = { timing: 'classic' }; // <- change to 'quick' to go back
 
-export const COUNTDOWN_TICKS = 150; // 3, 2, 1: the selector moves but nothing else does
+export const COUNTDOWN_TICKS = 150; // 3, 2, 1: nothing moves yet
 
 // Stop time: combos and chains hold the stack still. Raising by hand cancels it.
 export const DANGER_ROWS = 3; // this close to the top counts as danger
@@ -33,15 +34,16 @@ export const comboStop = (n) => (n <= 3 ? 0 : Math.min(120, 30 + (n - 4) * 15));
 export const chainStop = (links) => Math.min(200, 40 + links * 25);
 
 // Stack rise: ticks per row, one entry per LEVEL_TICKS of match time.
-export const LEVEL_TICKS = 25 * TICKS_PER_SECOND;
-export const BLITZ_STEP = 60 * TICKS_PER_SECOND, BLITZ_LEVELS = 2; // Blitz instead gets this many levels faster every minute
-export const RISE_PERIODS = [588, 511, 441, 381, 329, 284, 246, 214, 186, 162, 141, 123];
+export const LEVEL_TICKS = 15 * TICKS_PER_SECOND;
+export const BLITZ_STEP = 12 * TICKS_PER_SECOND; // Blitz gets a level faster this often instead, and goes on past TOP_LEVEL
+export const RISE_PERIODS = [588, 511, 441, 381, 329, 284, 246, 214, 186, 162, 141, 123, 106, 92, 80, 70, 62, 56];
+export const TOP_LEVEL = 11; // as fast as a battle gets. Levels count from 0
 export const RISE_UNITS = 100000; // integer sub-row units, so there is no float drift
-export const RAISE_STEP = Math.ceil(RISE_UNITS / 6); // manual raise: one press lifts one full row in 6 ticks
-export const TOP_GRACE_TICKS = 180; // time to recover once the stack touches the top
+export const RAISE_STEP = Math.ceil(RISE_UNITS / 12); // manual raise: one press lifts one full row in 12 ticks
+export const TOP_GRACE_TICKS = 180; // time to recover once the stack touches the top, or stone lands above it
 
 // Attacks. Points from one combo/chain are added up, then shaped into ONE garbage block.
-export const GARBAGE_MAX_W = 8;
+export const GARBAGE_MAX_W = COLS;
 export const GARBAGE_MAX_H = 2;
 export const GARBAGE_MIN_W = 3;
 export const GARBAGE_DELAY_TICKS = 60;
@@ -58,8 +60,8 @@ export const matchScore = (n, chain = 1) => (n - MATCH_MIN + 1) * 100 * chainMul
 export const comboPush = (n) => (n < 5 ? 0 : n < 7 ? 1 : n < 9 ? 2 : 3); // 5 or 6 blocks -> 1 row, 7 or 8 -> 2, 9 or more -> 3
 export const chainPush = (link) => (link >= 4 && link % 3 === 1 ? 1 : 0); // a row at 4, 7, 10 links ...
 export const PUSH_MAX = 3; // from one combo or chain
-export const PUSH_DELAY_TICKS = 45; // warning time
-export const PUSH_ROW_TICKS = 9;
+export const PUSH_DELAY_TICKS = 90; // warning time
+export const PUSH_ROW_TICKS = 24;
 
 // A short stack refills fast, so nobody can empty the board and coast.
 export const LOW_ROWS = 4; // refill whenever the stack is shorter than this
@@ -75,9 +77,6 @@ export const MODS = { bombW: 1, bombH: 1, links: 0, ward: 0, heavy: 0, double: f
 export const BOND_STONE = 3;
 export const PATIENCE_MAX = 8; // most points it can store
 
-export const DAS_DELAY = 10; // hold time before a direction repeats
-export const DAS_REPEAT = 2;
-
 // Power-ups arrive as special blocks in the rising rows. A match beside one collects it.
 // In the grid their color is POWER_BASE + their place in this list; they never match each other.
 export const POWERS = ['freeze', 'bomb', 'scramble', 'surge', 'vine', 'colorblind', 'pinball', 'petrify'];
@@ -86,7 +85,7 @@ export const PETRIFY_MAX = 3, PETRIFY_GAP = 480; // at most this many in a battl
 export const POWER_BASE = 10;
 export const POWER_ROWS = [2, 4]; // a power-up arrives every 1 to 3 new rows
 export const POWER_FLIGHT_TICKS = 30; // from pressing the button to hitting the rival: a warning
-export const FREEZE_TICKS = 60; // 1 second without moving the selector
+export const FREEZE_TICKS = 60; // 1 second without swapping
 export const SCRAMBLE_TICKS = 42; // blocks are locked while they spin
 export const SURGE_TICKS = 300; // 5 seconds
 // A surge rises one row per SURGE_ROW_TICKS, or SURGE_SPEED times the normal speed if that is
@@ -105,19 +104,24 @@ export const BALL_RADIUS = 370;
 // Character abilities. Matches fill a meter, bigger ones much faster, and a full meter lets the player set the ability off.
 // None of them use up a power-up. Which character has which is in the cast file of the theme.
 // The stronger an ability, the more it takes to fill its meter. Tuned with thousands of simulated battles.
-export const ABILITY_COST = { nap: 26, sticky: 101, tricky: 140, flap: 82, forget: 36, chameleon: 109, roll: 43, roar: 27 };
+export const ABILITY_COST = { nap: 82, sticky: 235, tricky: 285, flap: 200, stomp: 142, chameleon: 250, roll: 126, roar: 82 };
 export const abilityCharge = (size, link) => size + (size - MATCH_MIN) * 3 + (link - 1) * 4;
 export const ABILITY_DRIP_TICKS = 90; // one point also comes with time, so slow players see theirs too
-export const ABILITY_REST_TICKS = 900; // the meter cannot be full again for 15 seconds after it was used
+export const ABILITY_REST_TICKS = 1800; // the meter cannot be full again for 30 seconds after it was used
 export const ABILITY_FLIGHT_TICKS = 48; // warning time
-export const NAP_TICKS = 120; // asleep: no buttons at all
-export const GOO_TILES = 10; // each takes one try to pull free, and a second to move
+export const NAP_TICKS = 120; // asleep: nothing works at all
+export const GOO_TILES = 8; // each takes one try to pull free, and a second to move
 export const FLAP_TICKS = 120; // a long scramble
-export const FORGET_USES = 3; // how often the next power-up can be used
+export const STOMPS = 2, STOMP_WINDUP = 40, STOMP_GAP = 150; // rows forced up one at a time, ticks before the first, and between one row settling and the next stomp
 export const SHIFT_TICKS = 300, SHIFT_EVERY = 30; // colors change every half second
-export const ROLL_TICKS = 240; // directions are reversed
-export const ROAR_TICKS = 180; // the selector shakes in place
+export const ROLL_FLIP = 90, ROLL_REST = 30, ROLL_TICKS = ROLL_FLIP * 2 + ROLL_REST; // the board flips over, rests upside down and flips back. Only how it looks and is touched changes
+export const ROAR_TICKS = 180, ROAR_GAP = 60; // shaking hands: only one swap a second
 
-// Input is one bitmask per tick: small, replayable and network friendly.
-export const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, SWAP: 16, ROTATE: 32, RAISE: 64, POWER: 128, SPECIAL: 256 };
-export const BTN_MASK = 511;
+// Input is one number per tick: small, replayable and network friendly. RAISE, POWER and SPECIAL are bits. A swap is a
+// bit plus the tile that is dragged and where to. The row is counted from the first row ever raised, not from the
+// floor, so a drag still means the same tile if the stack rises before it arrives (online play adds a short delay).
+export const BTN = { SWAP: 1, RAISE: 2, POWER: 4, SPECIAL: 8 };
+export const LEFT = 0, RIGHT = 1, UP = 2, DOWN = 3; // dir ^ 1 is the opposite way
+export const BTN_MASK = (1 << 13) - 1;
+export const drag = (board, x, y, dir) => BTN.SWAP | x << 4 | (y - board.rowsRisen & 15) << 7 | dir << 11;
+export const dragged = (board, bits) => ({ x: bits >> 4 & 7, y: (bits >> 7) + board.rowsRisen & 15, dir: bits >> 11 & 3 });

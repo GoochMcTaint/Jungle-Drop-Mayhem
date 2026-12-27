@@ -148,7 +148,7 @@ export class RoomClient {
   }
   publish() {
     const g = this.game;
-    this.say({ g: { id: g.id, a: g.got, s: g.first, i: g.out.map((b) => b.toString(16).padStart(3, '0')).join(''), h: g.h, ...(g.left && { left: true }) } });
+    this.say({ g: { id: g.id, a: g.got, s: g.first, i: g.out.map((b) => b.toString(16).padStart(4, '0')).join(''), h: g.h, ...(g.left && { left: true }) } });
   }
 
   play(p) {
@@ -157,8 +157,8 @@ export class RoomClient {
     if (r?.id === g.id) {
       // Everything they sent that we lack; repeats and gaps are skipped, and they resend until we confirm.
       const s = r.s | 0, hex = typeof r.i === 'string' ? r.i : '';
-      for (let f = Math.max(s, g.got + 1); f - s < hex.length / 3; f++) {
-        const b = parseInt(hex.substr((f - s) * 3, 3), 16);
+      for (let f = Math.max(s, g.got + 1); f - s < hex.length / 4; f++) {
+        const b = parseInt(hex.substr((f - s) * 4, 4), 16);
         if (f !== g.got + 1 || !(b >= 0 && b <= BTN_MASK)) break;
         this.session.remoteInput(f, b); g.got = f; g.moved = now;
       }

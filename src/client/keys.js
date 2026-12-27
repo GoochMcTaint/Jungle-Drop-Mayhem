@@ -1,0 +1,196 @@
+// Keyboard and controllers, and the selector they move. The engine only knows drags, so the selector turns its button into one.
+import { BTN as ACT, COLS, ROWS, RIGHT, UP, drag } from '../core/config.js';
+
+// What a key or a controller button stands for here. Not the engine's bits: see Cursor.
+export const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, SWAP: 16, ROTATE: 32, RAISE: 64, POWER: 128, SPECIAL: 256 };
+
+export const ACTIONS = [
+  ['LEFT', 'Move left'], ['RIGHT', 'Move right'], ['UP', 'Move up'], ['DOWN', 'Move down'],
+  ['SWAP', 'Swap blocks'], ['ROTATE', 'Rotate selector'], ['RAISE', 'Raise stack'], ['POWER', 'Use power-up'], ['SPECIAL', 'Use special'], ['PAUSE', 'Pause'],
+];
+// Two keys per action. Values are physical keys, so layouts like AZERTY keep their positions.
+export const DEFAULT_KEYS = {
+  LEFT: ['ArrowLeft', 'KeyA'], RIGHT: ['ArrowRight', 'KeyD'], UP: ['ArrowUp', 'KeyW'], DOWN: ['ArrowDown', 'KeyS'],
+  SWAP: ['KeyZ', 'KeyJ'], ROTATE: ['KeyX', 'KeyK'], RAISE: ['ShiftLeft', 'KeyL'], POWER: ['Space', 'KeyE'], SPECIAL: ['KeyQ', 'KeyC'], PAUSE: ['Escape', 'KeyP'],
+};
+const NAMES = { ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', Escape: 'Esc', ShiftLeft: 'L Shift', ShiftRight: 'R Shift', ControlLeft: 'L Ctrl', ControlRight: 'R Ctrl', AltLeft: 'L Alt', AltRight: 'R Alt',
+  Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=', Backquote: '`' };
+export const keyName = (code) => (!code ? 'None' : NAMES[code] || code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num '));
+
+// Keys saved before power-ups existed: Space moves from swapping to power-ups. Before specials had a button: they get a free key.
+export function upgradeKeys(k) {
+  if (!k) return k;
+  const used = () => Object.values(k).flat();
+  if (!k.POWER) {
+    for (const list of Object.values(k)) list.forEach((c, i) => { if (c === 'Space') list[i] = used().includes('KeyJ') ? null : 'KeyJ'; });
+    k = { ...k, POWER: ['Space', used().includes('KeyE') ? null : 'KeyE'] };
+  }
+  if (!k.SPECIAL) { const free = ['KeyQ', 'KeyC', 'KeyF', 'KeyV', 'KeyR', 'KeyT', 'KeyG', 'KeyB', 'KeyN', 'KeyM', 'KeyH', 'KeyU', 'KeyI', 'KeyO', 'KeyY'].filter((c) => !used().includes(c)); k = { ...k, SPECIAL: [free[0] ?? null, free[1] ?? null] }; }
+  return k;
+}
+export function upgradePad(p) {
+  if (!p || p.SPECIAL !== undefined) return p;
+  return { ...p, SPECIAL: [3, 5, 4, 6, 1, 2, 0].find((n) => !Object.values(p).includes(n)) ?? null };
+}
+
+const toMap = (keys) => new Map(Object.entries(keys).flatMap(([a, codes]) => (BTN[a] ? codes.filter(Boolean).map((c) => [c, BTN[a]]) : [])));
+
+// Controllers. Numbers are positions in the browsers' standard layout, so the same button sits under the same
+// thumb on every brand: 0 is the bottom face button (A on Xbox, Cross on PlayStation). The left stick always moves.
+export const DEFAULT_PAD = { LEFT: 14, RIGHT: 15, UP: 12, DOWN: 13, SWAP: 0, ROTATE: 2, RAISE: 7, POWER: 1, SPECIAL: 3, PAUSE: 9 };
+const REST = ['D-pad up', 'D-pad down', 'D-pad left', 'D-pad right'];
+const PAD_NAMES = {
+  xbox: ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'L stick', 'R stick', ...REST, 'Xbox'],
+  playstation: ['Cross', 'Circle', 'Square', 'Triangle', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'L3', 'R3', ...REST, 'PS', 'Touchpad'],
+  nintendo: ['B', 'A', 'Y', 'X', 'L', 'R', 'ZL', 'ZR', '-', '+', 'L stick', 'R stick', ...REST, 'Home'],
+};
+export const padFamily = (id = '') => (/054c|playstation|dual ?shock|dual ?sense|^wireless controller/i.test(id) ? 'playstation' : /057e|nintendo|joy-?con|switch/i.test(id) ? 'nintendo' : 'xbox');
+export const padName = (i, family = 'xbox') => (i === null || i === undefined ? 'None' : PAD_NAMES[family][i] || `Button ${i + 1}`);
+export const goodPad = (p) => !!p && Object.keys(DEFAULT_PAD).every((a) => p[a] === null || (Number.isInteger(p[a]) && p[a] >= 0 && p[a] < 24));
+
+// Some devices do not use the standard layout: a Legion Go shows up as two of them with one half detached or FPS mode on.
+// On those the D-pad is one axis, the tenth, in eight steps clockwise from up, and an axis may rest at one end. So an
+// axis only counts as a stick once it has been seen near the middle.
+const HAT = [1 << 12, 1 << 12 | 1 << 15, 1 << 15, 1 << 15 | 1 << 13, 1 << 13, 1 << 13 | 1 << 14, 1 << 14, 1 << 14 | 1 << 12];
+const centered = new Map();
+function odd(pad) {
+  const key = `${pad.index}|${pad.id}`, seen = centered.get(key) || centered.set(key, [false, false]).get(key), at = ((pad.axes[9] ?? 9) + 1) * 3.5, k = Math.round(at);
+  const [x, y] = [0, 1].map((i) => { const v = pad.axes[i] ?? 0; seen[i] ||= Math.abs(v) < 0.3; return seen[i] ? v : 0; });
+  return { x, y, hat: Math.abs(at - k) < 0.1 ? HAT[k] || 0 : 0 };
+}
+function readOne(pad) {
+  const { x = 0, y = 0, hat: mask0 } = pad.mapping === '' ? odd(pad) : { x: pad.axes[0], y: pad.axes[1], hat: 0 }; let mask = mask0;
+  // Triggers are analog and rest a little above zero on worn pads, so they need a real pull.
+  pad.buttons.forEach((b, i) => { if (i < 24 && (i === 6 || i === 7 ? b.value > 0.35 : b.pressed || b.value > 0.5)) mask |= 1 << i; });
+  return { mask, x, y };
+}
+// The stick as one direction at a time. It lets go later than it takes hold, so a resting thumb does not stutter.
+function tilt(x, y, was) {
+  const across = Math.abs(x) > Math.abs(y), far = Math.max(Math.abs(x), Math.abs(y)), dir = across ? (x < 0 ? BTN.LEFT : BTN.RIGHT) : (y < 0 ? BTN.UP : BTN.DOWN);
+  return far > 0.55 || (far > 0.35 && was === dir) ? dir : 0;
+}
+
+// Collects buttons from any number of sources into one bitmask per tick.
+export class Keys {
+  constructor() {
+    this.held = new Map(); // source name -> bits
+    this.latch = 0; // taps shorter than a tick still count
+    this.enabled = () => false; // the game turns this on during a match
+    this.setKeys(structuredClone(DEFAULT_KEYS));
+    this.pad = { ...DEFAULT_PAD };
+    this.family = 'xbox'; // which names to show for the buttons
+    this.connected = false;
+    this.padAt = this.keyAt = -Infinity; // when a controller and the keyboard were last used
+    this.stick = 0; this.padHeld = 0; this.menuWas = 0; this.dirWas = 0; this.repeatAt = 0;
+    addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return; // typing, or moving a slider
+      this.keyAt = performance.now();
+      const bit = this.map.get(e.code);
+      if (!bit || !this.enabled() || ((e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Alt)/.test(e.code))) return;
+      e.preventDefault();
+      if (!e.repeat) this.press('key:' + e.code, bit);
+    });
+    addEventListener('keyup', (e) => this.release('key:' + e.code));
+    addEventListener('blur', () => this.clear());
+  }
+  setKeys(keys) {
+    this.keys = keys;
+    this.map = toMap(keys);
+  }
+  // Give a key to an action. Whoever had it gets this action's old key, so nothing is left unbound.
+  bind(action, slot, code) {
+    const old = this.keys[action][slot];
+    for (const codes of Object.values(this.keys)) codes.forEach((c, i) => { if (c === code) codes[i] = old; });
+    this.keys[action][slot] = code;
+    this.setKeys(this.keys);
+  }
+  bindPad(action, button) {
+    const old = this.pad[action];
+    for (const a in this.pad) if (this.pad[a] === button) this.pad[a] = old;
+    this.pad[action] = button;
+  }
+  is(action, code) { return this.keys[action].includes(code); }
+
+  press(source, bit) { this.held.set(source, bit); this.latch |= bit; }
+  release(source) { this.held.delete(source); }
+
+  // What the browser reports, for the Options page: the names of the controllers, or null if this page may not look.
+  found() { try { return [...navigator.getGamepads() || []].filter((p) => p && p.connected !== false).map((p) => p.id.replace(/\s*\(.*$/, '').trim() || 'Controller'); } catch { return null; } }
+  // Also ignores controller buttons that are down right now until they are let go, so a press that
+  // closed a menu does not carry over into the game.
+  clear() { this.held.clear(); this.latch = 0; this.padHeld = this.padBits(); }
+
+  // Everything held on any controller: a bit per button, plus the left stick as directions.
+  readPad() {
+    let list = [], mask = 0, x = 0, y = 0;
+    try { list = navigator.getGamepads?.() || []; } catch { /* this page may not read controllers */ }
+    this.connected = false;
+    for (const pad of list) {
+      if (!pad || pad.connected === false) continue;
+      const { mask: m, x: ax, y: ay } = readOne(pad);
+      if (Math.hypot(ax, ay) > Math.hypot(x, y)) { x = ax; y = ay; }
+      if (!this.connected || m || Math.hypot(ax, ay) > 0.6) this.family = padFamily(pad.id);
+      this.connected = true; mask |= m;
+    }
+    this.stick = tilt(x, y, this.stick);
+    if (mask || this.stick) this.padAt = performance.now();
+    return { mask, stick: this.stick };
+  }
+  // Steam can send a mouse click along with a controller button: on a Deck's desktop layout R2 is also a left click and
+  // L2 a right one, and two of those would use a power-up. Clicks only count for someone playing with the keyboard:
+  // never while a controller is in use, and after that not until a key is pressed well clear of any button.
+  fakeMouse() {
+    this.readPad();
+    let pulled = false;
+    try { pulled = [...navigator.getGamepads?.() || []].some((p) => p && (p.buttons[6]?.value > 0.02 || p.buttons[7]?.value > 0.02)); } catch { /* as above */ }
+    return pulled || (this.padAt > -Infinity && this.keyAt < this.padAt + 500);
+  }
+  padBits() {
+    const { mask, stick } = this.readPad();
+    let b = stick;
+    for (const a in this.pad) if (BTN[a] && this.pad[a] !== null && mask >> this.pad[a] & 1) b |= BTN[a];
+    return b;
+  }
+  // For menus, once per frame: buttons pressed since last time, and directions, which repeat while held.
+  padPressed(now = performance.now()) {
+    const { mask, stick } = this.readPad(), was = this.menuWas;
+    const dirs = stick | (mask >> 12 & 1 && BTN.UP) | (mask >> 13 & 1 && BTN.DOWN) | (mask >> 14 & 1 && BTN.LEFT) | (mask >> 15 & 1 && BTN.RIGHT);
+    let move = dirs & ~this.dirWas;
+    if (dirs !== this.dirWas) this.repeatAt = now + 380; else if (dirs && now >= this.repeatAt) { move = dirs; this.repeatAt = now + 110; }
+    this.menuWas = mask; this.dirWas = dirs;
+    return { fresh: mask & ~was, move, any: !!(mask || stick) };
+  }
+
+  bits() {
+    const now = this.padBits();
+    this.padHeld &= now;
+    let b = this.latch | (now & ~this.padHeld);
+    this.latch = 0;
+    for (const v of this.held.values()) b |= v;
+    return b;
+  }
+}
+
+// The selector: two tiles side by side, or one above the other. It rides up with the stack.
+const HOLD = 10, EVERY = 2; // ticks a direction is held before it repeats, and between repeats
+const WAYS = BTN.LEFT | BTN.RIGHT | BTN.UP | BTN.DOWN;
+export class Cursor {
+  constructor() { this.on = false; this.home(0); } // on: the player is using keys or a controller, so it shows
+  home(risen) { this.x = 2; this.y = 3; this.vertical = false; this.risen = risen; this.was = 0; this.held = 0; }
+  // One tick. bits: what is held, from Keys. Returns what that means to the engine.
+  play(bits, board, flipped = false) {
+    if (board.rowsRisen < this.risen) this.home(board.rowsRisen); // another match
+    this.y += board.rowsRisen - this.risen; this.risen = board.rowsRisen;
+    if (bits) this.on = true;
+    const pressed = bits & ~this.was; let move = pressed & WAYS;
+    if (bits & WAYS && (bits & WAYS) === (this.was & WAYS)) { if (++this.held >= HOLD) { move = bits & WAYS; this.held -= EVERY; } } else this.held = 0;
+    this.was = bits;
+    if (!board.nap) { // asleep: not even the selector moves
+      const up = flipped ? -1 : 1; // on an upside-down board it still goes where it is sent
+      this.x += !!(move & BTN.RIGHT) - !!(move & BTN.LEFT); this.y += (!!(move & BTN.UP) - !!(move & BTN.DOWN)) * up;
+      if (pressed & BTN.ROTATE) this.vertical = !this.vertical;
+    }
+    this.x = Math.max(0, Math.min(COLS - (this.vertical ? 1 : 2), this.x)); this.y = Math.max(0, Math.min(ROWS - (this.vertical ? 2 : 1), this.y));
+    return (pressed & BTN.SWAP ? drag(board, this.x, this.y, this.vertical ? UP : RIGHT) : 0) | (bits & BTN.RAISE ? ACT.RAISE : 0) | (bits & BTN.POWER ? ACT.POWER : 0) | (bits & BTN.SPECIAL ? ACT.SPECIAL : 0);
+  }
+}

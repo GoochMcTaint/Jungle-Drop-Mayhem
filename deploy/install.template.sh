@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stack Clash match server installer for Debian 12+ or Ubuntu 24.04+.
+# Jungle Drop Mayhem match server installer for Debian 12+ or Ubuntu 24.04+.
 # Run as root. Safe to run again: it updates the server and keeps everyone's ratings.
 set -euo pipefail
 PORT=8080
@@ -24,7 +24,7 @@ mkdir -p "$DIR/server" "$DIR/dist"
 base64 -d <<'DATA' | gunzip > "$DIR/server/server.mjs.new"
 @SERVER@
 DATA
-base64 -d <<'DATA' | gunzip > "$DIR/dist/stack-attack.html"
+base64 -d <<'DATA' | gunzip > "$DIR/dist/jungle-drop-mayhem.html"
 @PAGE@
 DATA
 mv "$DIR/server/server.mjs.new" "$DIR/server/server.mjs"
@@ -32,7 +32,7 @@ chmod -R a+rX "$DIR"
 
 cat > /etc/systemd/system/stack-attack.service <<UNIT
 [Unit]
-Description=Stack Clash match server
+Description=Jungle Drop Mayhem match server
 After=network-online.target
 Wants=network-online.target
 

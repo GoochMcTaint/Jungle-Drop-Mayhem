@@ -19,11 +19,8 @@ const glyph = ['\x1b[41m G\x1b[0m', '\x1b[44m B\x1b[0m', '\x1b[43m S\x1b[0m', '\
 function draw(m) {
   let s = '\x1b[H\x1b[2J';
   for (let y = ROWS - 1; y >= 0; y--) {
-    s += m.boards.map((b) => '|' + b.grid[y].map((k, x) => {
-      const cur = b.cursor, on = (x === cur.x && y === cur.y) ||
-        (cur.vertical ? x === cur.x && y === cur.y + 1 : x === cur.x + 1 && y === cur.y);
-      const g = !k ? '  ' : k.g ? '##' : glyph[k.c] || '\x1b[45m' + ' ' + 'fbsrv'[k.c - 10] + '\x1b[0m';
-      return on ? `\x1b[7m${!k ? '[]' : k.g ? '##' : ('GBSF'[k.c] || '*') + ' '}\x1b[0m` : g;
+    s += m.boards.map((b) => '|' + b.grid[y].map((k) => {
+      return !k ? '  ' : k.g ? '##' : glyph[k.c] || '\x1b[45m' + ' ' + 'fbsrvcpt'[k.c - 10] + '\x1b[0m';
     }).join('') + '|').join('   ') + '\n';
   }
   process.stdout.write(s + `${p[0].padEnd(COLS * 2 + 5)}${p[1]}   ${(m.clock / 60).toFixed(1)}s\n`);

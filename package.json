@@ -1,8 +1,8 @@
 {
   "name": "stack-attack",
-  "version": "0.21.3",
-  "description": "Puzzle battle game with a headless, deterministic engine. Windows and Linux.",
-  "author": "Stack Clash",
+  "version": "0.22.0",
+  "description": "Puzzle battle game with a headless, deterministic engine. Windows, Linux and Android.",
+  "author": "Jungle Drop Mayhem",
   "type": "module",
   "main": "desktop/main.cjs",
   "scripts": {
@@ -14,6 +14,7 @@
     "start": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win",
     "dist:linux": "npm run build && electron-builder --linux",
+    "apk": "npm run build && bash android/build.sh",
     "dist:deck": "npm run build && electron-builder --linux AppImage --x64"
   },
   "engines": {
@@ -21,13 +22,13 @@
   },
   "build": {
     "appId": "game.stackattack.desktop",
-    "productName": "Stack Clash",
+    "productName": "Jungle Drop Mayhem",
     "publish": null,
     "files": [
       "desktop/**",
       "server/**",
       "src/**",
-      "dist/stack-attack.html",
+      "dist/jungle-drop-mayhem.html",
       "package.json"
     ],
     "directories": {
@@ -46,7 +47,7 @@
       ],
       "category": "Game",
       "syncDesktopName": true,
-      "artifactName": "Stack-Clash-${version}.${ext}"
+      "artifactName": "Jungle-Drop-Mayhem-${version}.${ext}"
     },
     "electronLanguages": [
       "en-US"

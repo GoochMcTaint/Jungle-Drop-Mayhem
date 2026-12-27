@@ -6,7 +6,7 @@ export const box = (g, x, y, w, h, r, fill) => {
   g.beginPath(); g.roundRect(x, y, w, h, r); g.fillStyle = fill; g.fill();
 };
 export const POWER_LOOK = [ // same order as POWERS in config.js
-  { name: 'Freeze', hit: 'Frozen!', mine: false, about: 'Locks your rival’s selector in ice for 1 second. Throw it when they are close to the top or in the middle of a chain.', color: '#6fdcff', deep: '#1b6fa8' },
+  { name: 'Freeze', hit: 'Frozen!', mine: false, about: 'Freezes your rival’s board solid for 1 second: no swaps. Throw it when they are close to the top or in the middle of a chain.', color: '#6fdcff', deep: '#1b6fa8' },
   { name: 'Bomb', hit: 'Boom!', mine: true, about: 'Clears a 3 by 3 square from the fullest part of your board, and cracks any stone it touches. Save it for when your stack is tall.', color: '#ff7a4a', deep: '#a32a12' },
   { name: 'Scramble', hit: 'Scrambled!', mine: false, about: 'Shuffles your rival’s blocks, so any chain they were setting up is gone.', color: '#cf8dff', deep: '#6a2fa8' },
   { name: 'Speed up', hit: 'Speed up!', mine: false, about: 'Makes your rival’s stack surge upward for 5 seconds. Clearing blocks does not pause it.', color: '#ffd23d', deep: '#a86a00' },

@@ -6,7 +6,7 @@ import { ABILITIES } from '../shared/abilities.js';
 import { walker, drawCharacter, TALL } from './characters.js';
 import { HEAD, SIZE } from './pixels.js';
 import { Sprites } from './blocks.js';
-import { drawAbilities, deathRoll, onCursor, gooTile } from './abilities.js';
+import { drawAbilities, rollAngle, gooTile } from './abilities.js';
 import { drawPlate } from './nameplate.js';
 
 const INK = '#1e1728', ease = (p) => 1 - (1 - Math.max(0, Math.min(1, p))) ** 3;
@@ -78,30 +78,31 @@ export class Picker {
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
     const s = Math.floor(W / 8 * dpr) / dpr, g = canvas.getContext('2d'), rows = Math.ceil(H / s);
     if (this.size !== s * dpr) { this.size = s * dpr; this.tiles = new Sprites(this.size); }
-    const calm = this.view.calm, since = performance.now() - Math.max(this.turned, this.opened), last = { nap: C.NAP_TICKS, flap: C.FLAP_TICKS, chameleon: C.SHIFT_TICKS, roll: C.ROLL_TICKS, roar: C.ROAR_TICKS }[name] || 200, all = 100 + last + 40;
+    const calm = this.view.calm, since = performance.now() - Math.max(this.turned, this.opened), last = { nap: C.NAP_TICKS, flap: C.FLAP_TICKS, chameleon: C.SHIFT_TICKS, roll: C.ROLL_TICKS, roar: C.ROAR_TICKS, stomp: C.STOMP_WINDUP + C.STOMP_GAP + 60 }[name] || 200, all = 100 + last + 40;
     const t = calm ? 100 + Math.round(last * 0.5) : Math.floor(since * 0.06) % all, on = t - 100, left = on >= 0 ? Math.max(0, last - on) : 0; // on: ticks since it landed
-    const v = Object.assign(Object.create(this.view), { g, s, age: t, side: 0, rows, dpr, stage: { chars: [id === 'pip' ? 'zuzu' : 'pip', id], wear: [[], []] }, gale: [name === 'flap' ? left : 0, 0], calm });
-    const b = { nap: name === 'nap' ? left : 0, roll: name === 'roll' ? left : 0, shift: name === 'chameleon' ? left : 0, roar: name === 'roar' ? left : 0, tricked: false, recall: 0 }, r = { x: 0, y: 0, w: s * 8, h: H };
+    const stomp = name === 'stomp' && on >= 0, second = C.STOMP_WINDUP + C.STOMP_GAP, done = !stomp || on < C.STOMP_WINDUP ? 0 : on < second ? 1 : 2, since2 = done ? on - (done > 1 ? second : C.STOMP_WINDUP) : 99, up = done ? done - 1 + Math.min(1, since2 / 9) : 0; // stomps so far, ticks since the last, rows risen
+    const v = Object.assign(Object.create(this.view), { g, s, age: t, side: 0, rows, dpr, stage: { chars: [id === 'pip' ? 'zuzu' : 'pip', id], wear: [[], []] }, gale: [name === 'flap' ? left : 0, 0], stomped: [stomp ? Math.max(0, 40 - since2) : 0, 0], calm });
+    const b = { nap: name === 'nap' ? left : 0, roll: name === 'roll' ? left : 0, shift: name === 'chameleon' ? left : 0, roar: name === 'roar' ? left : 0, tricked: false, stomps: stomp ? 2 - done : 0, stompWait: done ? second - on : C.STOMP_WINDUP - on }, r = { x: 0, y: 0, w: s * 8, h: H };
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#0b2b33'; g.fillRect(0, 0, W, H); g.fillStyle = '#10363f'; for (let x = 0; x < 8; x += 2) g.fillRect(x * s, 0, s, H);
-    const px = (x) => x * s, py = (y) => H - (y + 1) * s, tall = [2, 3, 2, 3, 3, 2, 3, 2].map((n) => Math.min(rows - 1, n));
-    // The selector wanders; how it wanders is the point of some abilities.
+    const px = (x) => x * s, py = (y) => H - (y + 1 + up) * s, tall = [2, 3, 2, 3, 3, 2, 3, 2].map((n) => Math.min(rows - 1, n));
+    // A finger wanders; how it wanders is the point of some abilities.
     const beat = Math.floor(t / 18), roam = [1, 2, 3, 4, 5, 4, 3, 2]; let cx = roam[beat % 8], cy = 1;
     if (b.nap || b.roar) cx = roam[Math.floor(100 / 18) % 8];
-    g.save(); if (b.roar && !calm) g.translate(Math.sin(t * 2.1) * s * 0.06, 0); deathRoll(v, b, r);
-    for (let x = 0; x < 8; x++) for (let y = 0; y < tall[x]; y++) {
-      let c = (x * 3 + y * 2 + (x > 3 ? 1 : 0)) % 4, w = 1; const goo = name === 'sticky' && on > 0 && (x * 5 + y * 3) % 7 < 3 && !(on > 110 && x === cx && y === cy);
+    const flip = () => { g.translate(0, H / 2); g.scale(1, Math.cos(rollAngle(b, false)) || 0.01); g.translate(0, -H / 2); };
+    g.save(); if (b.roar && !calm) g.translate(Math.sin(t * 2.1) * s * 0.06, 0); flip();
+    for (let x = 0; x < 8; x++) for (let y = stomp ? -2 : 0; y < tall[x]; y++) {
+      let c = (x * 3 + y * 2 + 8 + (x > 3 ? 1 : 0)) % 4, w = 1; const goo = name === 'sticky' && on > 0 && (x * 5 + y * 3) % 7 < 3 && !(on > 110 && x === cx && y === cy);
       if (b.shift) { const k = Math.floor(on / C.SHIFT_EVERY); c = (c + k * (x % 3 + 1) + y * k) % 4; if (!calm && on % C.SHIFT_EVERY < 9) w = Math.abs(Math.cos((on % C.SHIFT_EVERY + 1) / 10 * Math.PI)); }
       g.save(); g.translate(px(x) + s / 2, py(y) + s / 2);
       if (v.gale[0] && !calm) { const f = Math.min(1, left / 30); c = (c + Math.floor(t / 7) + x) % 4; g.translate(-f * s * (0.45 + Math.sin(t * 0.33 + y + x * 0.4) * 0.6), Math.sin(t * 0.21 + x * 1.7) * s * 0.3 * f); g.rotate(-f * (0.3 + Math.sin(t * 0.4 + x + y) * 0.35)); }
       g.drawImage(this.tiles.block(c, b.roar > 0), -s / 2 * w, -s / 2, s * w, s); if (goo) gooTile(v, -s / 2, -s / 2, s, s, x * 3 + y); g.restore();
     }
     drawAbilities(v, b, 0, r, false); g.restore();
-    g.save(); if (b.roar && !calm) g.translate(Math.sin(t * 2.7) * s * 0.17, Math.cos(t * 3.3) * s * 0.12); deathRoll(v, b, r); v.cursor({ x: cx, y: cy, vertical: false }, px, py); onCursor(v, b, px(cx), py(cy), s * 2, s); g.restore();
+    g.save(); if (b.roar && !calm) g.translate(Math.sin(t * 2.7) * s * 0.17, Math.cos(t * 3.3) * s * 0.12); flip(); v.hand(px(cx) + s / 2, py(cy) + s / 2, t % 18 > 5); g.restore();
     drawAbilities(v, b, 0, r, true);
-    // Power-ups in the two abilities that are about them: thrown by the rival and coming back, or thrown three times.
+    // Power-ups in the ability that is about them: thrown by the rival and coming back.
     const icon = (kind, x, y, z, rot = 0) => { g.save(); g.translate(x, y); g.rotate(rot); g.imageSmoothingEnabled = true; g.drawImage(this.view.icon(kind), -z / 2, -z / 2, z, z); g.restore(); }, say = (text, q) => { const { color, deep } = ABILITIES[name]; g.save(); g.translate(W / 2, H * 0.42); g.rotate(-0.05); g.fillStyle = INK; g.fillRect(-W, -s * 0.8, W * 2, s * 1.6); g.fillStyle = deep; g.fillRect(-W, -s * 0.8 + 3, W * 2, s * 1.6 - 6); v.label(text, 0, 1, s * 0.8 * q, color); g.restore(); };
     if (name === 'tricky') { const q = on / 90; if (on > 10 && q < 1) { const e = q < 0.5 ? q * 2 : 2 - q * 2; icon(0, s * 2 + e * s * 4.4, H * 0.45 - Math.sin(e * 3.1) * s * 0.6, s * 1.7, calm ? 0 : q * 9); if (q > 0.3 && q < 0.75) drawCharacter(g, id, 'happy', W - s * 0.9, H * 0.72, s * 2.6, { dpr, flip: true }); } if (q >= 1 && t < all - 30) { g.fillStyle = '#8fe4ff88'; g.fillRect(0, 0, W, H); say('Backfired!', 1); } }
-    if (name === 'forget' && on > 0) for (let k = 0; k < 3; k++) { const q = (on - k * 50) / 40; if (q > 0 && q < 1) icon([4, 0, 2][0], W - s - q * (W - s * 3), H * 0.4 - Math.sin(q * 3.1) * s * 0.6, s * 1.8, calm ? 0 : q * 7); if (q >= 1 && q < 1.5) say(`${k + 1}!`, 1.2); }
     if (name === 'sticky' && on >= 0 && on < 26) for (let k = 0; k < 24; k++) { const a = k * 1.3, d = s * (0.5 + on * 0.12 * (1 + k % 3)); g.fillStyle = k % 3 ? '#86e02a' : '#efffc8'; g.fillRect(W / 2 + Math.cos(a) * d, H * 0.7 + Math.sin(a) * d * 0.6, s * 0.2, s * 0.2); }
     if (t > 55 && on < 0) { const q = (t - 55) / 45; drawCharacter(g, id, 'happy', W + s - q * (W / 2 + s), H * 0.5 + s * 1.4 - Math.sin(q * 3.1) * s * 0.4, s * 2.6, { dpr, flip: true }); }
   }

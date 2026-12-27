@@ -10,7 +10,7 @@ export const PLAYABLE = [
     key: 2, theme: { kind: 'baobab', sky: ['#df5f2c', '#ffe28a'], sun: '#fff4c0', far: '#e0953f', near: '#a3562a', ground: '#8a5a24', leaf: ['#8a7a1f', '#655812'], frame: ['#f7d648', '#a07a10'], well: ['#2a1a12', '#352218'] } },
   { id: 'tango', ability: 'flap', name: 'Tango', animal: 'Toucan', shout: 'Krraw!',
     key: 5, theme: { kind: 'canopy', sky: ['#2b8fe0', '#c8eeff'], sun: '#fff7c8', far: '#79c4b4', near: '#3f9a5a', ground: '#2a7746', leaf: ['#1f7d3f', '#145c2e'], frame: ['#ff8a3c', '#b3450c'], well: ['#0d2238', '#12304b'] } },
-  { id: 'boomer', ability: 'forget', name: 'Boomer', animal: 'Elephant', shout: 'Barooo!',
+  { id: 'boomer', ability: 'stomp', name: 'Boomer', animal: 'Elephant', shout: 'Barooo!',
     key: -5, theme: { kind: 'falls', sky: ['#2f6fb0', '#d3f0ee'], sun: '#ffffff', far: '#7fa9c4', near: '#4a7d94', ground: '#3b8fb5', leaf: ['#2a7a6a', '#1c5a50'], frame: ['#a9c8ea', '#4a6a94'], well: ['#101f38', '#172a4a'] } },
   { id: 'prisma', ability: 'chameleon', name: 'Prisma', animal: 'Chameleon', shout: 'Thwip!',
     key: 3, theme: { kind: 'flowers', sky: ['#5a2a9c', '#ff8fc8'], sun: '#ffd9f0', far: '#9a4fc0', near: '#6a2f98', ground: '#45206e', leaf: ['#c2387f', '#8c2266'], frame: ['#f07ad2', '#8c2a78'], well: ['#1f1033', '#291643'] } },

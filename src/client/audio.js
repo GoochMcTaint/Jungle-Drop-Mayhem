@@ -104,6 +104,9 @@ export class Audio {
     if (this.ctx.state !== 'running') this.ctx.resume?.().catch(() => {});
   }
 
+  // Silence while the game is in the background.
+  rest(on) { if (this.ctx) (on ? this.ctx.suspend() : this.ctx.resume()).catch(() => {}); }
+
   wire() {
     const c = this.ctx, out = c.createDynamicsCompressor();
     const trim = c.createGain();
@@ -263,7 +266,7 @@ export class Audio {
       case 'tricky': [72, 78, 73, 79, 74, 80, 88].forEach((n, i) => this.tone(hz(n), { at: i * 0.06, len: 0.09, vol: v(0.09) })); return;
       case 'tricked': [88, 82, 76, 70, 64].forEach((n, i) => this.tone(hz(n), { at: i * 0.07, len: 0.13, to: hz(n - 5), vol: v(0.11), type: 'sawtooth' })); return;
       case 'flap': for (let i = 0; i < 5; i++) { this.hiss({ at: i * 0.38, len: 0.34, vol: v(0.4), freq: i % 2 ? 900 : 1500, q: 1.4 }); this.hiss({ at: i * 0.38, len: 0.08, vol: v(0.3), freq: 380, type: 'lowpass' }); } return;
-      case 'forget': for (let i = 0; i < 3; i++) { this.tone(90, { at: i * 0.2, len: 0.16, to: 40, vol: v(0.4), type: 'triangle' }); this.tone(hz(72 + i * 4), { at: i * 0.2, len: 0.2, vol: v(0.1) }); } return;
+      case 'stomp': this.body(120, 22, 0.75, v(0.34), { wet: 0.5 }); this.body(64, 30, 0.5, v(0.2), { at: 0.03 }); this.air(500, 60, 0.6, v(0.26), { type: 'lowpass', wet: 0.6 }); for (let i = 0; i < 7; i++) this.wood(110 + (i * 67) % 170, v(0.06), { at: 0.1 + i * 0.045, pan: (i % 3) / 2 - 0.5 }); return; // a very large foot, and everything on the board jumping
       case 'chameleon': [84, 80, 88, 78, 90, 82].forEach((n, i) => this.tone(hz(n), { at: i * 0.055, len: 0.16, to: hz(n + (i % 2 ? 7 : -7)), vol: v(0.08), type: 'sine' })); return;
       case 'shift': return this.tone(hz(76 + Math.floor(Math.random() * 5) * 2), { len: 0.09, to: hz(88), vol: v(0.08), type: 'triangle' });
       case 'roll': for (let i = 0; i < 5; i++) { this.hiss({ at: i * 0.14, len: 0.2, vol: v(0.35), freq: 340 + (i % 2) * 380, type: 'lowpass' }); this.tone(110 + (i % 2) * 60, { at: i * 0.14, len: 0.14, to: 170 - (i % 2) * 70, vol: v(0.2), type: 'triangle' }); } return;
@@ -376,16 +379,16 @@ export const isShout = (e) => e.type === 'clear' && (e.size >= 5 || e.chain > 1)
 export const isBig = (e) => e.size >= 7 || e.chain >= 4;
 
 // Turns one tick of engine events into sound. The rival is quieter.
-export function soundEvents(audio, match, side, chars, both = false) { // both: two players share this screen
+export function soundEvents(audio, match, side, chars) {
   match.boards.forEach((b, i) => {
-    const mine = both || i === side, vol = mine ? 1 : 0.32;
+    const mine = i === side, vol = mine ? 1 : 0.32;
     let landed = false;
     if (b.events.some((e) => e.type === 'free')) audio.power('free', vol);
     if (b.boomAt === b.tick) audio.power('boom', mine ? 1 : 0.5);
     if (b.surge > 0 && b.surge % 24 === 0) audio.power('alarm', vol * (1.2 - b.surge / 600)); // keeps sounding, a little louder each time
     if (b.freeze === 1) audio.power('thaw', vol);
     for (const e of b.events) {
-      if (e.type === 'move' || e.type === 'rotate' || e.type === 'swap' || e.type === 'raise') { if (mine) audio.play(e.type); }
+      if (e.type === 'swap' || e.type === 'raise') { if (mine) audio.play(e.type); }
       else if (e.type === 'clear') {
         if (e.chain > 1) audio.play('chain', { chain: e.chain, vol });
         else audio.play(e.size > 3 ? 'combo' : 'match', { vol });
@@ -398,16 +401,17 @@ export function soundEvents(audio, match, side, chars, both = false) { // both: 
       else if (e.type === 'ping') audio.power(e.hit ? 'smash' : 'ping', vol);
       else if (e.type === 'ballend') audio.power('ballend', vol);
       else if (e.type === 'faster') { if (mine) audio.play('go'); }
-      else if (e.type === 'overflow') { if (mine) { audio.power('boom'); audio.play('lose'); } }
+      else if (e.type === 'overflow') { if (mine) { audio.play('collapse'); setTimeout(() => audio.play('slam', { vol: 0.6 }), 950); } } // the new stack arrives
       else if (e.type === 'perk') audio.play('bank', { chain: 4 });
       else if (e.type === 'shoved') audio.power('shove', mine ? 1 : 0.45);
-      else if (e.type === 'push' && (both || !mine)) audio.play('warn');
+      else if (e.type === 'push' && !mine) audio.play('warn');
       else if (e.type === 'chip') { if (mine) audio.play('crack', { vol: 0.8 }); }
-      else if (e.type === 'stuck') { if (mine) audio.power('stuck'); }
+      else if (e.type === 'stuck' || e.type === 'slip') { if (mine) audio.power('stuck'); }
       else if (e.type === 'launch') audio.power('launch', mine ? 1 : 0.8);
-      else if (e.type === 'ability') { audio.power('launch', mine ? 1 : 0.8); audio.voice(chars[i], { big: true, vol: mine ? 1 : 0.8 }); if (e.name === 'forget') audio.ability('forget', mine ? 1 : 0.8); }
+      else if (e.type === 'ability') { audio.power('launch', mine ? 1 : 0.8); audio.voice(chars[i], { big: true, vol: mine ? 1 : 0.8 }); }
       else if (e.type === 'ready') audio.ability('ready', mine ? 1 : 0.35);
-      else if (e.type === 'struck') audio.ability(e.name, mine ? 1 : 0.7);
+      else if (e.type === 'stomp') audio.ability('stomp', mine ? 1 : 0.7);
+      else if (e.type === 'struck') { if (e.name !== 'stomp') audio.ability(e.name, mine ? 1 : 0.7); } // the foot is still on its way
       else if (e.type === 'tricked') { audio.ability('tricked', mine ? 1 : 0.7); audio.voice(chars[1 - i], { vol: 0.8 }); }
       else if (e.type === 'wake' || e.type === 'shift' || e.type === 'unstick') { if (mine) audio.ability(e.type); }
       else if (e.type === 'hit') audio.power(POWERS[e.kind], mine ? 1 : 0.7);

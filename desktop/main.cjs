@@ -44,10 +44,10 @@ app.whenReady().then(() => {
   // Steam sets SteamDeck=1 on a Deck, and its Gaming Mode runs everything inside gamescope.
   const full = process.argv.includes('--fullscreen') || process.env.SteamDeck === '1' || process.env.XDG_CURRENT_DESKTOP === 'gamescope';
   const win = new BrowserWindow({
-    width: 1280, height: 900, minWidth: 854, minHeight: 534, backgroundColor: '#0b5f78', title: 'Stack Clash', fullscreen: full, icon: path.join(__dirname, 'icon.png'),
+    width: 1280, height: 900, minWidth: 854, minHeight: 534, backgroundColor: '#1a1238', title: 'Jungle Drop Mayhem', fullscreen: full, icon: path.join(__dirname, 'icon.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.cjs'), additionalArguments: [...(self ? ['--can-update'] : []), `--player-name=${encodeURIComponent(steamName())}`] },
   });
-  const page = 'stack-attack.html';
+  const page = 'jungle-drop-mayhem.html';
   const remote = process.env.STACK_ATTACK_SERVER;
   win.loadFile(path.join(__dirname, '..', 'dist', page), remote ? { query: { server: remote } } : {});
   win.webContents.on('before-input-event', (_e, k) => {

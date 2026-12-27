@@ -1,2 +1,2 @@
 import { createApp } from './main.js';
-createApp();
+globalThis.game = createApp(); // for tests and tinkering

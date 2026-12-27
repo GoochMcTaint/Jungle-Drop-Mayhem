@@ -14,6 +14,6 @@ const js = (await build({
 })).outputFiles[0].text;
 const pack = (s) => gzipSync(s, { level: 9 }).toString('base64').replace(/.{100}/g, '$&\n');
 const out = fs.readFileSync(at('deploy/install.template.sh'), 'utf8').replaceAll('\r', '')
-  .replace('@SERVER@', () => pack(js)).replace('@PAGE@', () => pack(fs.readFileSync(at('dist/stack-attack.html'))));
+  .replace('@SERVER@', () => pack(js)).replace('@PAGE@', () => pack(fs.readFileSync(at('dist/jungle-drop-mayhem.html'))));
 fs.writeFileSync(at('dist/install-server.sh'), out);
 console.log(`dist/install-server.sh  ${(out.length / 1024).toFixed(0)} KB`);

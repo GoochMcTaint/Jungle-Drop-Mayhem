@@ -5,3 +5,5 @@ ratings.json
 .env
 *.log
 .DS_Store
+*.keystore
+*.jks

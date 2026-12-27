@@ -4,7 +4,7 @@ import { WAYS, blitzBattle, blitzGoals } from '../src/shared/blitz.js';
 import { PLAYABLE } from '../src/shared/roster.js';
 import { Match } from '../src/core/match.js';
 import { Bot } from '../src/ai/bot.js';
-import { COUNTDOWN_TICKS, START_ROWS } from '../src/core/config.js';
+import { BTN, COUNTDOWN_TICKS, START_ROWS, RISE_PERIODS, TOP_LEVEL } from '../src/core/config.js';
 
 const start = (way, seed = 3) => new Match(seed, blitzBattle('pip', way, 'easy', 0.5));
 
@@ -26,11 +26,19 @@ test('survival: the third overflow ends it, whatever the rival does', () => {
   assert.deepEqual(left, [2, 1]); assert.equal(m.winner, 0); assert.ok(m.boards[0].dead && !m.boards[1].dead); assert.equal(m.boards[0].lives, 0);
 });
 
-test('two speed levels faster every minute, and only in Blitz', () => {
-  const m = start('5'), at = []; while (m.clock < 185 * 60) { m.step(0, 0); if (m.clock % 3600 === 1800) at.push(m.boards[0].level); } assert.deepEqual(at, [0, 2, 4]);
-  const plain = new Match(3, { level: 0 }); while (plain.tick < COUNTDOWN_TICKS + 26 * 60) plain.step(0, 0); assert.equal(plain.boards[0].level, 1);
+test('a level faster every 12 seconds, further than in a battle', () => {
+  const m = start('5'), at = []; while (m.clock < 125 * 60) { m.step(0, 0); if (m.clock % 3600 === 1800) at.push(m.boards[0].level); } assert.deepEqual(at, [2, 7]);
+  while (m.clock < 299 * 60) m.step(0, 0); assert.equal(m.boards[0].level, RISE_PERIODS.length - 1);
+  const plain = new Match(3, { level: 0 }); while (plain.tick < COUNTDOWN_TICKS + 26 * 60) plain.step(0, 0); assert.equal(plain.boards[0].level, 1); plain.boards[0].baseLevel = 99; assert.equal(plain.boards[0].level, TOP_LEVEL);
 });
 
 test('a whole Blitz between computer players holds together', () => {
   const m = new Match(8, blitzBattle('pip', 'survival', 'hard', 0.2)), a = new Bot(0.4, 1), b = new Bot(1, 2); while (m.winner === null && m.tick < 120000) m.step(a.update(m.boards[0]), b.update(m.boards[1])); assert.equal(m.winner, 0); assert.ok(m.boards[0].dead);
+});
+
+test('specials work in Blitz, and an overflow clears away whatever the rival had going', () => {
+  const m = new Match(4, { ...blitzBattle('pip', 'survival', 'easy', 0.5), abilities: ['nap', 'roll'] }), [a, b] = m.boards; while (m.tick < COUNTDOWN_TICKS) m.step(0, 0);
+  a.charge = b.charge = 1e3; m.step(BTN.SPECIAL, BTN.SPECIAL); while (!a.roll && m.tick < 600) m.step(0, 0); assert.ok(a.roll > 0); assert.ok(b.nap > 0);
+  Object.assign(a, { nap: 9, shift: 9, roar: 9, stomps: 2, struck: { name: 'roar', at: 1e6 } }); const before = a.grid[1][2]; a.die(); const e = a.events.find((q) => q.type === 'overflow'); assert.equal(e.was[1][2], before, 'the old stack is handed on to be shown falling');
+  assert.deepEqual([a.nap, a.roll, a.shift, a.roar, a.stomps, a.struck], [0, 0, 0, 0, 0, null]); assert.equal(a.lives, 2);
 });

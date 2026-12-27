@@ -12,7 +12,7 @@ export class Curtain {
     if (this.busy) return;
     this.at = performance.now(); this.change = change; this.canvas.hidden = false; this.audio.curtain(IN / 1000, (IN + HOLD) / 1000);
     const dpr = Math.min(2, devicePixelRatio || 1); this.canvas.width = innerWidth * dpr; this.canvas.height = innerHeight * dpr;
-    const cols = 16, z = this.canvas.width / cols; this.z = z; this.cols = cols; this.rows = Math.ceil(this.canvas.height / z);
+    const cols = 8, z = this.canvas.width / cols; this.z = z; this.cols = cols; this.rows = Math.ceil(this.canvas.height / z);
   }
   frame(now) {
     if (!this.busy) return;

@@ -12,9 +12,9 @@ export const ROUNDS = 8;
 // Rival skill in the first round and the last one before the boss (see SKILL in src/ai/bot.js). It climbs further than
 // Story does, because perks make the player stronger along the way.
 const CURVE = {
-  easy: { from: -0.5, to: 0.1, speed: 0, boost: 1 },
-  medium: { from: -0.1, to: 0.48, speed: 1, boost: 3 },
-  hard: { from: 0.35, to: 0.85, speed: 2, boost: 5 },
+  easy: { from: -0.5, to: 0.3, speed: 0 },
+  medium: { from: -0.1, to: 0.78, speed: 1 },
+  hard: { from: 0.35, to: 1.1, speed: 2 },
 };
 
 export const goals = (run) => starGoals(run.level, run.round, true);
@@ -44,7 +44,7 @@ export function cleanRun(v) {
 export function roundBattle(run) {
   const c = CURVE[run.level], f = Math.min(1, run.round / (ROUNDS - 2)), rival = run.rivals[run.round];
   return {
-    rival, skill: c.from + (c.to - c.from) * f, boost: Math.round(c.boost * f),
+    rival, skill: c.from + (c.to - c.from) * f,
     level: c.speed + Math.floor(run.round * (1 + c.speed) / (ROUNDS - 2)), mods: apply(run.perks, run.bond),
     ...(rival === BOSS.id && bossRules(run.level)),
   };

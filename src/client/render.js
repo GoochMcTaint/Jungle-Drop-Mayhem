@@ -3,22 +3,25 @@ import { paintMat } from './mat.js';
 import { SWAP, FALL, CLEAR, IDLE } from '../core/board.js';
 import { who } from '../shared/roster.js';
 import { isShout } from './audio.js';
-import { paintBackdrop, pixelSize } from './backdrop.js';
+import { paintBackdrop } from './backdrop.js';
 import { Sprites, PALETTE } from './blocks.js';
 import { ScoreBars } from './score.js';
-import { carve, actor, rnd } from './stage.js';
+import { actor, carve, rnd } from './stage.js';
+import { sprite, PIXELS } from './characters.js';
+import { HEAD, SIZE } from './pixels.js';
 import { POWER_LOOK, box, oval } from './sprites.js';
 import { ABILITIES } from '../shared/abilities.js';
-import { pixelButton } from './icons.js';
-import { drawAbilities, deathRoll, onCursor, onSlot, drawStrike, meter, gain, gooTile, acting } from './abilities.js';
+import { speedBonus } from '../shared/stars.js';
+import { drawAbilities, rollAngle, onSlot, drawStrike, meter, gain, gooTile, acting } from './abilities.js';
 
-const { COLS, ROWS } = C, PIXELS = 40; // PIXELS: how many a character is across
+const { COLS, ROWS } = C;
 export const FONT = '"Stack Pixel","Trebuchet MS",sans-serif';
 // The font's strokes are 3/28 of its size, so text is only sharp at sizes in steps of 28/3 screen pixels.
 export const textStep = (dpr) => 28 / 3 / dpr;
 export const textSize = (size, dpr) => { const q = textStep(dpr), n = Math.max(1, Math.round(size * 1.26 / q)); return (n * q < 13 ? n + 1 : n) * q; };
-const SHOWN = 13; // rows in view on a screen of ordinary shape. The board has more: the view follows the stack up.
-const ARRIVE = 88; // tutorial: ticks from the selector being thrown to it landing
+const TOUCH = 44; // tiles never get smaller than this, in CSS pixels. If the whole board does not fit, the view follows the stack.
+const PEEK = 170; // milliseconds to slide over to the rival's board
+const REFILL = [36, 64]; // after an overflow, the ticks between which the new stack pushes up
 const SLOW = 2.2, COLLAPSE = 2.7; // the losing stack: seconds it takes to fall, and until the results. Slow on purpose.
 export const ENDING = COLLAPSE * 1000;
 
@@ -29,21 +32,24 @@ function star(g, x, y, r, rot, fill) {
   g.closePath(); g.fillStyle = fill; g.fill();
 }
 
-// Menus are laid out for a Steam Deck's screen and enlarged to fit bigger ones.
-export const uiScale = () => Math.max(0.8, Math.min(innerWidth / 853, innerHeight / 533));
+// Menus are laid out for a 390 x 760 phone and scaled to fit others.
+export const uiScale = () => Math.max(0.8, Math.min(1.3, innerWidth / 390, innerHeight / 700));
+// The parts of the screen under a camera cutout or a gesture bar.
+const edges = () => { const s = getComputedStyle(document.documentElement), n = (k) => parseFloat(s.getPropertyValue(k)) || 0; return { top: n('--safe-top'), bottom: n('--safe-bottom') }; };
 
 // Reads a Match and draws it. It never changes game state.
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.g = canvas.getContext('2d');
-    this.insets = { left: 0, right: 0, top: 0, bottom: 0 }; // screen edges to keep clear
-    this.stage = { chars: ['pip', 'jinx'], home: 'pip', wear: [[], []] }; // by slot: left board, right board
-    this.powerKey = this.specialKey = null; // names of the buttons to show, for whatever the player is holding
+    this.stage = { chars: ['pip', 'jinx'], home: 'pip', wear: [[], []] }; // by slot: your board, the rival's
     this.hint = null; // tutorial: { x, y, v } tiles to light up on the player's board
-    this.guide = null; // tutorial: { mine, rival } whose selector shows, { you } tag on yours, { from } when it was thrown
+    this.gesture = null; // tutorial: 'tap', played over the board
+    this.peeking = false; // the view is on its way to the rival's board, or there
+    this.peek = 0; // how far, from 0 to 1
+    this.held = []; // tiles under the player's fingers: { k, dx, dy }, dx and dy in tiles
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.side = 0; // the local player's board: always drawn on the left
+    this.side = 0; // the local player's board
     this.score = new ScoreBars(this);
     new ResizeObserver(() => this.layout()).observe(canvas);
     this.layout();
@@ -51,25 +57,52 @@ export class Renderer {
   }
 
   get tally() { return this.score.tally; } // points that landed since last asked, for sound
-  setInsets(i) { Object.assign(this.insets, i); this.layout(); }
   setStage(chars, home, wear = [[], []]) { this.stage = { chars, home, wear }; this.layout(); }
-  reset() { this.guide = null; this.score.reset(); this.cam = [0, 0]; this.tall = [0, 0]; this.fresh = true; this.fx = [[], []]; this.orbs = []; this.shake = [0, 0]; this.landed = new WeakMap(); this.age = 0; this.shout = [0, 0]; this.flights = []; this.banner = [null, null]; this.bombs = [null, null]; this.slotPop = [0, 0]; this.tug = [0, 0]; this.tugY = [0, 0]; this.vineAge = new Map(); this.trail = [[], []]; this.gale = [0, 0]; this.fired = [0, 0]; this.lit = [0, 0]; this.shifted = [-99, -99]; this.boards = []; this.gains = [[], []]; this.filled = [0, 0]; this.jolt = [0, 0]; this.meters = [null, null]; this.pose = [0, 1].map(() => ({ hit: 0, toss: 0 })); this.ended = 0; }
+  reset() { this.wreck = [null, null]; this.hint = this.gesture = null; this.peeking = false; this.peek = 0; this.held = []; this.slips = []; this.score.reset(); this.cam = [0, 0]; this.tall = [0, 0]; this.fresh = true; this.fx = [[], []]; this.orbs = []; this.shake = [0, 0]; this.landed = new WeakMap(); this.age = 0; this.shout = [0, 0]; this.flights = []; this.banner = [null, null]; this.bombs = [null, null]; this.slotPop = [0, 0]; this.tug = [0, 0]; this.tugY = [0, 0]; this.vineAge = new Map(); this.trail = [[], []]; this.gale = [0, 0]; this.stomped = [0, 0]; this.near = [0, 0]; this.fired = [0, 0]; this.lit = [0, 0]; this.shifted = [-99, -99]; this.boards = []; this.gains = [[], []]; this.filled = [0, 0]; this.jolt = [0, 0]; this.meters = [null, null]; this.pose = [0, 1].map(() => ({ hit: 0, toss: 0 })); this.ended = 0; }
+
+  // Which tile is under a point on the screen: { x, y }, or null outside the board. y may be a row nobody has filled.
+  cellAt(X, Y, b) {
+    const w = this.wells[0], s = this.s, angle = rollAngle(b, this.calm);
+    if (angle) { const p = this.untip(angle, Y - w.y - s * this.rows / 2), mid = w.x + s * COLS / 2; if (!p) return null; X = mid + (X - mid) / p.near; Y = w.y + s * this.rows / 2 + p.v; }
+    const x = Math.floor((X - w.x) / s), y = Math.ceil(this.rows - 1 - b.riseAcc / C.RISE_UNITS + this.sunk(this.side) + this.cam[this.side] - (Y - w.y) / s);
+    return x >= 0 && x < COLS && y >= 0 && y < ROWS && Y > w.y - s * 0.4 && Y < w.y + s * (this.rows + 0.4) ? { x, y } : null;
+  }
+
+  // How many rows the new stack still has to come up after an overflow.
+  sunk(i) { const [from, to] = REFILL, q = this.wreck[i] ? Math.max(0, Math.min(1, (this.wreck[i].t - from) / (to - from))) : 1; return (1 - q) ** 3 * (C.START_ROWS + 0.5); }
+  // Snaps' Roll tips a board over in perspective. v: how far below the middle of the board something is; it is drawn at
+  // `at` below the middle, `near` times as wide. untip goes back from the screen to the board, or null where the board is not.
+  tip(angle, v) { const far = this.s * this.rows * 4, near = far / (far + v * Math.sin(angle)); return { at: v * Math.cos(angle) * near, near }; }
+  untip(angle, at) {
+    const far = this.s * this.rows * 4, d = far * Math.cos(angle) - at * Math.sin(angle), v = at * far / d;
+    return Math.abs(d) > 1e-6 && Math.abs(v) < far / 4 ? { v, near: this.tip(angle, v).near } : null;
+  }
+  flipped(b) { return Math.cos(rollAngle(b, this.calm)) < 0; }
+  // Draws the finished layer of a board, strip by strip, as it stands at this angle.
+  tipped(layer, w, angle) {
+    const { g, dpr } = this, mx = (w.x + this.s * COLS / 2) * dpr, my = (w.y + this.s * this.rows / 2) * dpr, half = layer.height / 2, ends = [-half, half].map((v) => this.tip(angle, v / dpr).at * dpr).sort((p, q) => p - q), step = Math.abs(Math.sin(angle)) < 1e-3 ? layer.height : Math.round(2 * dpr);
+    const back = (y) => { const p = this.untip(angle, y / dpr); return p ? Math.max(-half, Math.min(half, p.v * dpr)) : y < 0 === Math.cos(angle) > 0 ? -half : half; };
+    g.save();
+    for (let y0 = ends[0]; y0 < ends[1]; y0 += step) {
+      const y1 = Math.min(ends[1], y0 + step), a = back(y0), b = back(y1), from = Math.min(a, b), tall = Math.abs(b - a), z = this.tip(angle, (a + b) / 2 / dpr).near, d = (y1 - y0) / (b - a); if (tall < 0.01) continue;
+      g.setTransform(z, 0, 0, d, mx, my + y0 - a * d); g.drawImage(layer, 0, from + half, layer.width, tall, -layer.width / 2, from, layer.width, tall);
+    }
+    g.restore();
+  }
 
   // Screen height of the middle of row y (which may be fractional) on board i.
-  // Is this board played by someone at this screen? Two people sharing it both get their own hints.
-  own(i) { return i === this.side || this.both; }
-  keyFor(i, what) { return this.both ? this.both[i][what] : what === 'POWER' ? this.powerKey : this.specialKey; }
+  own(i) { return i === this.side; }
   middle(i, y) { return this.wells[i ^ this.side].y + (this.rows - 0.5 - y + this.cam[i]) * this.s; }
 
-  // The view rests at the bottom and slides up just enough to keep air above the stack. Your own selector
-  // always wins: go low and the view comes down with you.
+  // On short screens the view rests at the bottom and slides up just enough to keep air above the stack. It stays put
+  // while a finger is on a tile.
   follow(match) {
     match.boards.forEach((b, i) => {
       let top = 0; const rise = b.riseAcc / C.RISE_UNITS;
       for (let y = Math.min(ROWS, b.grid.length) - 1; y >= 0 && !top; y--) if (b.grid[y].some((k) => k && k.s !== FALL)) top = y + 1;
       this.tall[i] = Math.min(1, (top + rise) / ROWS);
       let want = top + rise + 3.6 - this.rows;
-      if (this.own(i)) want = Math.min(want, b.cursor.y + rise - 1.2);
+      if (this.own(i) && this.held.length) want = this.cam[i];
       want = Math.max(0, Math.min(ROWS - this.rows, want));
       const d = want - this.cam[i]; this.cam[i] = this.fresh || Math.abs(d) < 0.01 ? want : this.cam[i] + d * (this.calm ? 1 : 0.11);
     });
@@ -77,40 +110,62 @@ export class Renderer {
   }
 
   layout() {
-    const W = this.canvas.clientWidth || 1, H = this.canvas.clientHeight || 1, i = this.insets;
+    const W = this.canvas.clientWidth || 1, H = this.canvas.clientHeight || 1, root = document.documentElement.style, ui = uiScale();
     const dpr = Math.min(3, devicePixelRatio || 1);
     this.canvas.width = W * dpr; this.canvas.height = H * dpr;
-    this.dpr = dpr; this.W = W; this.H = H; document.documentElement.style.setProperty('--px', `${textStep((devicePixelRatio || 1) * uiScale())}px`); document.documentElement.style.setProperty('--dot', `${1 / ((devicePixelRatio || 1) * uiScale())}px`); document.documentElement.style.setProperty('--ui', uiScale());
-    const aw = W - i.left - i.right, ah = H - i.top - i.bottom;
-    // Boards in the middle, a fighter outside each. k: how much bigger than a Steam Deck this screen is.
-    const k = this.k = Math.max(0.6, Math.min(aw / 853, ah / 533)), above = 68 * k, below = 32 * k, mid = 16 * k, unit = 7 / 16; // unit: frame thickness in tiles
-    const s = this.s = Math.max(6, Math.floor(Math.min((ah - above - below) / (SHOWN + unit * 2), (aw - mid - 224 * k) / (COLS * 2 + unit * 4)) * dpr) / dpr); // whole device pixels: crisp tiles
-    const F = this.F = s * unit; this.rows = Math.min(ROWS, Math.floor((ah - above - below - F * 2) * dpr) / dpr / s);
-    const bw = s * COLS, bh = s * this.rows, x0 = i.left + (aw - mid - bw * 2 - F * 2) / 2, y = i.top + above + F + Math.max(0, (ah - above - below - bh - F * 2) / 2), snap = (n) => Math.round(n * dpr) / dpr;
-    this.wells = [{ x: snap(x0), y: snap(y) }, { x: snap(x0 + bw + F * 2 + mid), y: snap(y) }];
-    this.mid = (this.wells[0].x + bw + this.wells[1].x) / 2; this.side = this.side ?? 0;
-    this.wings = [{ x: (i.left + this.wells[0].x - F) / 2, w: this.wells[0].x - F - i.left }, { x: (this.wells[1].x + bw + F + W - i.right) / 2, w: W - i.right - this.wells[1].x - bw - F }]; // the space beside each board
-    const clock = 48 * k, top = i.top + 9 * k, tall = 28 * k; this.hud = [{ x: this.wells[0].x - F, y: top, w: this.mid - clock - this.wells[0].x + F, h: tall }, { x: this.mid + clock, y: top, w: this.wells[1].x + bw + F - this.mid - clock, h: tall }];
+    this.dpr = dpr; this.W = W; this.H = H; root.setProperty('--px', `${textStep((devicePixelRatio || 1) * ui)}px`); root.setProperty('--dot', `${1 / ((devicePixelRatio || 1) * ui)}px`); root.setProperty('--ui', ui);
+    // A screen wider than it is tall shows both boards at once, with whoever plays them standing beside.
+    const e = edges(), thin = 0.24, snap = (n) => Math.round(n * dpr) / dpr; // thin: the frame's thickness in tiles
+    this.wide = W > H * 1.1; document.body.classList.toggle('wide', this.wide);
+    if (this.wide) this.sideBySide(W, H, dpr, e, thin, snap); else this.upright(W, H, dpr, e, thin, snap);
+    const { k, s, deck } = this, { h: b } = deck;
+    this.hudAt = this.hud.map((q) => q.x);
+    for (const [name, v] of Object.entries({ '--k': k, '--deck': `${deck.y}px`, '--deck-right': `${W - deck.right}px`, '--button': `${b}px`, '--cast-left': `${deck.left + b + 10 * k}px`, '--cast-width': `${this.meterWidth()}px`, '--bar-top': `${this.bar.top}px`, '--bar-left': `${this.bar.left}px` })) root.setProperty(name, v);
     this.sprites = new Sprites(s * dpr);
     this.scene = this.paintScene(W, H, dpr);
   }
+
+  // One board. The rival's is a peek away.
+  upright(W, H, dpr, e, thin, snap) {
+    // As wide as the phone. Above it a row with the score, below it a row for thumbs.
+    const aw = Math.min(W, (H - e.top - e.bottom) * 0.68), k = this.k = Math.max(0.8, Math.min(1.6, aw / 390)), left = (W - aw) / 2;
+    const above = e.top + 4 * k + 44 * k + 20 * k, below = 62 * k + Math.max(4 * k, e.bottom), room = H - above - below, wide = aw / (COLS + thin * 2 + 0.04);
+    const s = this.s = Math.floor(Math.min(wide, Math.max(TOUCH, room / (ROWS + thin * 2))) * dpr) / dpr, F = this.F = s * thin; // whole device pixels: crisp tiles
+    this.rows = Math.min(ROWS, Math.floor((room - F * 2) * dpr) / dpr / s);
+    const bw = s * COLS, bh = s * this.rows, y = above + F + Math.max(0, (room - bh - F * 2) / 2), foot = y + bh + F + 6 * k, b = 54 * k;
+    this.home = snap((W - bw) / 2); this.apart = W; this.wells = [0, 1].map((n) => ({ x: this.home + n * W, y: snap(y) })); // the rival's board is one screen to the right
+    this.bar = { left: left + 6 * k, right: left + aw - 6 * k, top: e.top + 4 * k, h: 44 * k }; // the row on top
+    this.deck = { left: left + 8 * k, right: left + aw - 8 * k, y: foot, h: b }; // and the one below
+    const from = this.bar.left + 48 * k; this.hud = [0, 1].map(() => ({ x: from, y: e.top + 10 * k, w: aw - 48 * k - 84 * k - 88 * k - 18 * k, h: 30 * k }));
+  }
+  // Both boards, the clock between them, a character on either side.
+  sideBySide(W, H, dpr, e, thin, snap) {
+    const k = this.k = Math.max(0.6, Math.min(W / 853, H / 533)), above = e.top + 60 * k, below = 66 * k, gap = 104 * k, room = H - above - below;
+    const s = this.s = Math.max(6, Math.floor(Math.min(room / (ROWS + thin * 2), (W - gap - 180 * k) / (COLS * 2 + thin * 4)) * dpr) / dpr), F = this.F = s * thin, bw = s * COLS, bh = s * ROWS, y = snap(above + F + Math.max(0, (room - bh - F * 2) / 2));
+    this.rows = ROWS; this.apart = snap(bw + F * 2 + gap); this.home = snap((W - this.apart - bw) / 2); this.wells = [0, 1].map((n) => ({ x: this.home + n * this.apart, y }));
+    const side = this.home - F; this.wings = [{ x: side / 2, w: side }, { x: W - side / 2, w: side }];
+    this.bar = { left: 8 * k, right: W / 2 + 44 * k, top: e.top + 6 * k, h: 44 * k }; // right: the clock sits in the middle
+    this.deck = { left: this.home - F, right: this.home + bw + F, y: y + bh + F + 6 * k, h: 54 * k };
+    this.hud = this.wells.map((w) => ({ x: w.x - F, y: e.top + 10 * k, w: bw + F * 2, h: 30 * k }));
+  }
+  // How much of the row under a board is left for the special, beside the power-up and the buttons.
+  meterWidth() { const { k, deck } = this; return deck.right - deck.left - deck.h - 12 * k - (this.wide ? 0 : (deck.h + 8 * k) * 2); }
+  // Whether any of a board is on the screen.
+  sees(i) { return this.wide || (this.own(i) ? this.peek < 1 : this.peek > 0); }
 
   paintScene(W, H, dpr) {
     const c = document.createElement('canvas');
     c.width = this.canvas.width; c.height = this.canvas.height;
     const g = c.getContext('2d');
     g.scale(dpr, dpr);
-    paintBackdrop(g, W, H, who(this.stage.home).theme);
-    // Each board lies on its owner's play mat.
-    const s = this.s, k = this.k, P = pixelSize(W, H), floor = Math.round((this.wells[0].y + s * this.rows + this.F - 26 * k) / P) * P;
-    g.fillStyle = '#120a1e59'; g.fillRect(0, floor - P * 8, W, H); g.fillStyle = who(this.stage.home).theme.ground; g.fillRect(0, floor, W, H - floor); g.fillStyle = '#120a1e88'; g.fillRect(0, floor, W, H - floor); // flagstones to stand on
-    for (let y = floor, n = 0; y < H; y += P * 10, n++) for (let x = -(n % 2) * P * 14; x < W; x += P * 28) { g.fillStyle = '#ffffff22'; g.fillRect(x, y, P * 27, P); g.fillStyle = '#00000038'; g.fillRect(x, y + P * 9, P * 28, P); g.fillRect(x + P * 27, y, P, P * 10); }
-    this.wells.forEach((w, slot) => {
-      const { theme: t } = who(this.stage.chars[slot]), bw = s * COLS, bh = s * this.rows;
-      carve(g, w.x, w.y, bw, bh, t.frame, t.well[0], s / 16);
-      g.save(); g.beginPath(); g.rect(w.x, w.y, bw, bh); g.clip(); g.translate(w.x, w.y);
-      g.imageSmoothingEnabled = false; const mat = paintMat(this.stage.chars[slot], Math.ceil(this.rows * 16)); g.drawImage(mat, 0, 0, bw, mat.height * s / 16);
-      g.restore();
+    paintBackdrop(g, W, H, who(this.stage.home).theme); g.fillStyle = '#120a1e59'; g.fillRect(0, 0, W, H);
+    // Each board lies on its owner's play mat. They are kept apart from the scenery, because they slide.
+    const s = this.s, bw = s * COLS, bh = s * this.rows, pad = Math.ceil(this.F + s / 8);
+    this.tables = this.stage.chars.map((id) => {
+      const { theme: t } = who(id), q = document.createElement('canvas'), h = q.getContext('2d'); q.width = (bw + pad * 2) * dpr; q.height = (bh + pad * 2) * dpr; h.scale(dpr, dpr); h.translate(pad, pad);
+      carve(h, 0, 0, bw, bh, t.frame, t.well[0], this.F / 7);
+      h.beginPath(); h.rect(0, 0, bw, bh); h.clip(); h.imageSmoothingEnabled = false; const mat = paintMat(id, Math.ceil(this.rows * 16)); h.drawImage(mat, 0, 0, bw, mat.height * s / 16);
+      return Object.assign(q, { pad });
     });
     return c;
   }
@@ -126,12 +181,11 @@ export class Renderer {
   // Turn engine events into short decorative effects. They never pause the game.
   collect(match) {
     this.age++; this.boards = match.boards; this.follow(match); this.score.collect(match);
-    if (!this.calm && this.guide?.from + ARRIVE === this.age) this.shake[this.side] = 18;
     match.boards.forEach((b, i) => {
       const born = b.rowsRisen;
       for (const e of b.events) {
-        if (['attack', 'launch', 'push'].includes(e.type) || (e.type === 'ability' && e.name !== 'forget')) this.pose[i].toss = 28;
-        if (['hit', 'struck', 'shoved', 'tricked'].includes(e.type) || (e.type === 'land' && e.garbage)) this.pose[i].hit = 38;
+        if (['attack', 'launch', 'push', 'ability'].includes(e.type)) this.pose[i].toss = 28;
+        if (['hit', 'struck', 'shoved', 'stomp', 'tricked'].includes(e.type) || (e.type === 'land' && e.garbage)) this.pose[i].hit = 38;
         if (e.type === 'pop' && !this.calm) this.fx[i].push({ kind: 'pop', x: e.x, y: e.y, c: e.c, born, t: 0, life: 46 });
         if (e.type === 'land') {
           this.landed.set(e.k, this.age);
@@ -146,28 +200,27 @@ export class Renderer {
         if (e.type === 'hit') { this.banner[i] = { kind: e.kind, t: 0, life: 62 }; this.shake[i] = this.calm ? 0 : 16; }
         if (e.type === 'ready') { this.jolt[i] = 14; this.lit[i] = 50; if (this.own(i)) this.banner[i] = { ability: e.name, text: 'Special ready!', good: true, t: 0, life: 64 }; }
         if (e.type === 'ability') {
-          const self = e.name === 'forget', other = 1 - i; this.fired[i] = 60; this.shout[i] = 70;
-          if (self) { this.banner[i] = { ability: 'forget', t: 0, life: 80 }; this.banner[other] = { ability: 'forget', text: `Next power-up x${C.FORGET_USES}!`, t: 0, life: 90 }; if (!this.calm) this.shake = [20, 26]; }
-          else this.flights.push({ board: i, ability: e.name, t: 0, life: C.ABILITY_FLIGHT_TICKS });
+          this.fired[i] = 60; this.shout[i] = 70; this.flights.push({ board: i, ability: e.name, t: 0, life: C.ABILITY_FLIGHT_TICKS });
         }
         if (e.type === 'struck') { this.banner[i] = { ability: e.name, t: 0, life: 70 }; this.shake[i] = this.calm ? 0 : e.name === 'roar' ? 40 : 18; if (e.name === 'flap') this.gale[i] = C.FLAP_TICKS; }
         if (e.type === 'tricked') { const gone = POWER_LOOK[e.kind].mine; this.banner[i] = { ability: 'tricky', text: gone ? 'Stolen!' : 'Backfired!', t: 0, life: 70 }; this.shout[1 - i] = 60; this.flights.push({ board: i, kind: e.kind, ...(gone ? { attack: true } : { back: true }), t: 0, life: C.POWER_FLIGHT_TICKS }); }
-        if (e.type === 'recall') this.slotPop[i] = 14;
+        if (e.type === 'stomp') { this.stomped[i] = 40; this.shake[i] = this.calm ? 0 : 46; if (!e.left) this.banner[i] = { ability: 'stomp', text: 'Stomp again!', t: 0, life: 60 }; if (!this.calm) for (let k = 0; k < COLS * 3; k++) this.fx[i].push({ kind: 'dust', x: k / 3 - 0.3, y: 0.4 + (k % 4) * 0.45, born, t: -(k % 3) * 2, life: 34 }); }
         if (e.type === 'shift') this.shifted[i] = this.age;
         if (e.type === 'goo' || e.type === 'unstick') this.fx[i].push({ kind: 'goo', x: e.x, y: e.y, born, t: 0, life: 26 });
         if (e.type === 'ball') { this.banner[i] = { kind: C.POWERS.indexOf('pinball'), t: 0, life: 40 }; this.shout[i] = 40; }
         if (e.type === 'ping' && e.hit && !this.calm) this.shake[i] = Math.max(this.shake[i], 5);
+        if (e.type === 'slip') this.slip(b.grid[e.y]?.[e.x]);
         if (e.type === 'stuck') { this.tug[i] = 16; this.tugY[i] = e.y; }
         if (e.type === 'chip') this.fx[i].push({ kind: 'chip', x: e.x, y: e.y, born, t: 0, life: 26 });
         if (e.type === 'free') this.fx[i].push({ kind: 'snip', x: e.x, y: e.y, born, t: 0, life: 40 });
         if (e.type === 'bomb') { this.bombs[i] = { x: e.x, y: e.y, w: e.w, h: e.h, born, t: 0 }; this.shout[i] = 40; }
-        if (e.type === 'perk') { this.fx[i].push({ kind: 'card', text: { ward: 'Blocked', encore: 'Encore', eater: 'Stone Eater', bond: 'Bond', patience: `Patience +${e.n}` }[e.id], wide: true, color: '#7a3fd0', x: 3.5, y: 13, born, t: 0, life: 75 }); this.shout[i] = 50; }
-        if (e.type === 'faster') this.fx[i].push({ kind: 'card', text: 'Speed up!', wide: true, color: '#d8481f', x: 3.5, y: 10, born, t: 0, life: 90 });
-        if (e.type === 'overflow') { this.fx[i].push({ kind: 'card', text: Number.isFinite(e.left) ? (e.left === 1 ? 'Last life!' : `${e.left} lives left`) : 'Overflow!', wide: true, color: '#b3202a', x: 3.5, y: 8, born, t: 0, life: 110 }); this.shake[i] = this.calm ? 0 : 24; }
+        if (e.type === 'perk') { this.fx[i].push({ kind: 'card', text: { ward: 'Blocked', encore: 'Encore', eater: 'Stone Eater', bond: 'Bond', patience: `Patience +${e.n}` }[e.id], wide: true, color: '#7a3fd0', x: 2.5, y: 8, born, t: 0, life: 75 }); this.shout[i] = 50; }
+        if (e.type === 'faster') this.fx[i].push({ kind: 'card', text: 'Speed up!', wide: true, color: '#d8481f', x: 2.5, y: 7, born, t: 0, life: 90 });
+        if (e.type === 'overflow') { this.fx[i].push({ kind: 'card', text: Number.isFinite(e.left) ? (e.left === 1 ? 'Last life!' : `${e.left} lives left`) : 'Overflow!', wide: true, color: '#b3202a', x: 2.5, y: 6, born, t: 0, life: 110 }); this.shake[i] = this.calm ? 0 : 24; if (!this.calm) this.wreck[i] = { grid: e.was, rise: e.rise, t: 0 }; }
         if (e.type === 'push') this.orbs.push({ from: i, ...(this.lastClear?.[i] || { x: 4, y: 6 }), size: 10 + e.rows * 8, rows: e.rows, t: 0 });
         if (e.type === 'shoved') { // the ground heaves
           this.banner[i] = { shove: e.rows, t: 0, life: 46 }; this.shake[i] = this.calm ? 0 : 18 + e.rows * 6;
-          if (!this.calm) for (let k = 0; k < 16; k++) this.fx[i].push({ kind: 'dust', x: k / 2 - 0.25, y: 0.6 + (k % 3) * 0.5, born, t: -(k % 4) * 3, life: 26 });
+          if (!this.calm) for (let k = 0; k < COLS * 2; k++) this.fx[i].push({ kind: 'dust', x: k / 2 - 0.25, y: 0.6 + (k % 3) * 0.5, born, t: -(k % 4) * 3, life: 26 });
         }
         if (e.type === 'attack') this.orbs.push({ from: i, ...(this.lastClear?.[i] || { x: 4, y: 6 }), size: e.w * e.h, t: 0 });
         if (e.type !== 'clear') continue;
@@ -184,10 +237,12 @@ export class Renderer {
       if (ball) { tail.unshift([ball.x, ball.y - b.rowsRisen * C.BALL_UNIT]); tail.length = Math.min(tail.length, 9); } else tail.length = 0;
       this.fx[i] = this.fx[i].filter((f) => ++f.t < f.life);
       if (this.shake[i] > 0) this.shake[i]--;
+      if (this.wreck[i] && ++this.wreck[i].t > 90) this.wreck[i] = null;
       if (this.shout[i] > 0) this.shout[i]--;
       if (this.slotPop[i] > 0) this.slotPop[i]--;
       if (this.tug[i] > 0) this.tug[i]--;
-      if (this.gale[i] > 0) this.gale[i]--;
+      this.near[i] = b.danger || b.topTimer ? Math.min(90, this.near[i] + 1) : Math.max(0, this.near[i] - 1);
+      if (this.gale[i] > 0) this.gale[i]--; if (this.stomped[i] > 0) this.stomped[i]--;
       if (this.fired[i] > 0) this.fired[i]--; if (this.lit[i] > 0) this.lit[i]--;
       if (this.jolt[i] > 0) this.jolt[i]--;
       const pose = this.pose[i]; if (pose.hit > 0) pose.hit--; if (pose.toss > 0) pose.toss--;
@@ -206,41 +261,38 @@ export class Renderer {
   }
 
   draw(match, info) {
-    const g = this.g; this.side = info.side; this.both = info.both || null;
+    const g = this.g, now = performance.now(), step = Math.min(50, now - (this.drawn || now)) / PEEK, k = this.k; this.drawn = now; this.side = info.side;
+    // Peeking: both boards slide over together, with everything that belongs to them.
+    this.peek = this.wide ? 0 : this.calm ? +this.peeking : Math.max(0, Math.min(1, this.peek + (this.peeking ? step : -step)));
+    const p = this.peek * this.peek * (3 - 2 * this.peek), far = Math.round(p * this.W * this.dpr) / this.dpr;
+    this.wells.forEach((w, slot) => { w.x = this.home + slot * this.apart - far; this.hud[slot].x = this.hudAt[slot] + (this.wide ? 0 : slot * this.W) - far; });
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.drawImage(this.scene, 0, 0);
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    match.boards.forEach((b, i) => this.board(b, i, info, match));
-    const [a, b] = this.wells, s = this.s, bw = s * COLS;
-    const mid = this.mid, k = this.k;
-    const timed = match.blitz?.seconds, sec = timed ? Math.ceil(match.left / C.TICKS_PER_SECOND) : Math.floor(match.clock / C.TICKS_PER_SECOND), ink = timed && sec <= 10 ? '#ff7a62' : '#fff6dc';
-    const lives = match.blitz?.lives ? match.boards[0].lives : null, tall = lives === null ? 48 : 62;
-    if (info.mode !== 'tutorial') { // no clock while learning
-      g.fillStyle = '#1e1728'; g.fillRect(mid - 44 * k, 4 * k, 88 * k, tall * k); g.fillStyle = '#3b2a5a'; g.fillRect(mid - 41 * k, 7 * k, 82 * k, (tall - 6) * k); g.fillStyle = '#6b4fa0'; g.fillRect(mid - 41 * k, 7 * k, 82 * k, 3 * k);
-      this.label(`${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, mid, 22 * k, 25 * k, ink, 'center', null); this.label(`Speed ${match.boards[0].level + 1}`, mid, 42 * k, 12.5 * k, '#cfc6e4', 'center', null);
-      if (lives !== null) this.hearts(mid, 51 * k, lives, Math.max(1, Math.round(1.6 * k * this.dpr)) / this.dpr);
-    }
-    match.boards.forEach((b, i) => this.fighter(b, i, info, match));
-    match.boards.forEach((b, i) => this.slot(b, i, info));
+    const seen = (i) => this.sees(i), s = this.s, bw = s * COLS, a = this.wells[0], mid = this.W / 2;
+    match.boards.forEach((b, i) => { if (seen(i)) this.board(b, i, info, match); });
+    match.boards.forEach((b, i) => { if (seen(i)) { this.slot(b, i, info); this.belt(b, i, match); } });
+    if (this.wide) match.boards.forEach((b, i) => this.fighter(b, i, info, match));
+    this.top(match, info);
     this.fly(match, info);
-    this.arrival(match, info);
     this.score.draw(match, info);
-    // Attacks fly from the match to the rival's queue.
+    // Attacks fly from the match to the rival's queue, out to the side where their board is.
     if (!this.calm) for (const o of this.orbs) {
-      const slot = o.from ^ info.side, wing = this.wings[slot], to = this.wells[1 - slot], p = o.t / 34, e = p * p * (3 - 2 * p), foot = a.y + s * this.rows + this.F, u = Math.round(s / 5);
-      for (let n = 8; n >= 0; n--) { // thrown by the fighter, over the boards and into the rival's queue
-        const q = Math.max(0, e - n * 0.04), x0 = wing.x + (slot ? -1 : 1) * wing.w * 0.25, y0 = foot - s * 3, tx = to.x + bw / 2, x = x0 + (tx - x0) * q, y = y0 + (to.y - 10 * k - y0) * q - Math.sin(q * Math.PI) * s * 4.5, z = Math.round((s * (0.45 + Math.min(16, o.size) * 0.028) * (1 - n * 0.09)) / u) * u + u;
+      const slot = o.from ^ info.side, from = this.wells[slot], to = this.wells[1 - slot], q0 = o.t / 34, e = q0 * q0 * (3 - 2 * q0), u = Math.round(s / 5);
+      for (let n = 8; n >= 0; n--) {
+        const q = Math.max(0, e - n * 0.04), x0 = from.x + (o.x + 0.5) * s, y0 = this.middle(o.from, o.y), tx = to.x + bw / 2, x = x0 + (tx - x0) * q, y = y0 + (to.y - y0) * q - Math.sin(q * Math.PI) * s * 1.5, z = Math.round((s * (0.45 + Math.min(16, o.size) * 0.028) * (1 - n * 0.09)) / u) * u + u;
         g.fillStyle = n ? (o.rows ? ['#ffe14a', '#ff9a2e', '#ff5a1f', '#c22a1a'] : ['#fff6c8', '#ffe14a', '#ffb52e', '#e5473f'])[n - 1 >> 1] : '#ffffff'; g.fillRect(x - z / 2, y - z / 2, z, z);
-        if (o.rows && !n) this.label('↑' + o.rows, x, y, s * 0.8, '#b3450c', 'center', null);
+        if (o.rows && !n) this.label('↑' + o.rows, x, y, s * 0.6, '#b3450c', 'center', null);
       }
-      g.globalAlpha = 1;
     }
+    this.wreck.forEach((q, i) => { if (q && seen(i)) this.tumble(q.grid, q.rise, i, q.t / 60, 0.06, 1.15); }); // an overflowed stack, falling over the new one
+    if (this.gesture) this.coachHand();
     if (match.winner !== null) this.finale(match, info);
     // 3, 2, 1, Go!
     const left = C.COUNTDOWN_TICKS - match.tick;
     if (left > -35) {
       const n = Math.ceil(left / (C.COUNTDOWN_TICKS / 3)), f = left > 0 ? 1 - (left % (C.COUNTDOWN_TICKS / 3)) / (C.COUNTDOWN_TICKS / 3) : -left / 35;
-      const size = 130 * k * (this.calm ? 1 : 1 + 0.5 * Math.max(0, 1 - f * 5));
+      const size = 110 * k * (this.calm ? 1 : 1 + 0.5 * Math.max(0, 1 - f * 5));
       g.globalAlpha = Math.min(1, (1 - f) * 4);
       this.label(left > 0 ? String(n) : 'Go!', mid, a.y + s * this.rows * 0.28, size, left > 0 ? '#fff6dc' : '#ffe788');
       g.globalAlpha = 1;
@@ -248,14 +300,15 @@ export class Renderer {
   }
 
   board(b, i, info, match) {
-    const slot = i ^ info.side, w = this.wells[slot]; // the local player is always on the left
-    const g = this.g, s = this.s, bw = s * COLS, bh = s * this.rows;
-    const rise = b.riseAcc / C.RISE_UNITS, cam = Math.round(this.cam[i] * s * this.dpr) / this.dpr / s;
+    const slot = i ^ info.side, w = this.wells[slot], table = this.tables[slot], angle = match.winner === null ? rollAngle(b, this.calm) : 0, screen = this.g;
+    let g = screen; const s = this.s, bw = s * COLS, bh = s * this.rows;
+    const rise = b.riseAcc / C.RISE_UNITS - this.sunk(i), cam = Math.round(this.cam[i] * s * this.dpr) / this.dpr / s;
     const px = (x) => w.x + x * s, py = (y) => w.y + (this.rows - 1 - y - rise + cam) * s;
 
+    const mat = () => g.drawImage(table, w.x - table.pad, w.y - table.pad, table.width / this.dpr, table.height / this.dpr); if (!angle) mat();
     // Garbage on its way, drawn to scale above the frame.
-    const k = this.k, qy = w.y - this.F - 22 * k, u = 3.6 * k; let qx = slot ? Math.max(w.x, this.mid + 50 * k) : w.x;
-    const due = b.shoves.reduce((n, q) => n + q.rows, 0) + b.pushing; // rows about to be forced up
+    const k = this.k, qy = w.y - this.F - 18 * k, u = 4.6 * k; let qx = w.x;
+    const due = b.shoves.reduce((n, q) => n + q.rows, 0) + (this.stomped[i] ? 0 : b.pushing); // rows about to be forced up. A stomp shows its own way
     if (due) { const hot = this.age % 8 < 4; g.fillStyle = '#1e1728'; g.fillRect(qx, qy - 1 * k, 36 * k, 17 * k); g.fillStyle = hot ? '#ff7a1f' : '#ffb52e'; g.fillRect(qx + 2 * k, qy + 1 * k, 32 * k, 13 * k); this.label('↑' + due, qx + 18 * k, qy + 7.5 * k, 13 * k, '#3b1a04', 'center', null); qx += 42 * k; }
     for (const q of b.incoming.slice(0, due ? 4 : 5)) {
       const blink = q.at - b.tick < 25 && b.tick % 8 < 4, h = q.h * 6 * k;
@@ -263,15 +316,18 @@ export class Renderer {
       qx += q.w * u + 9 * k;
     }
 
-    if (b.ready && match.winner === null) this.primed(b, i, w, bw, bh, this.own(i));
-    if (b.held !== null && match.winner === null && info.mode !== 'tutorial') this.armed(b, i, w, bw, bh, this.own(i));
+    if (b.ready && match.winner === null && !angle) this.primed(b, i, w, bw, bh, this.own(i));
+    if (b.held !== null && match.winner === null && !angle) this.armed(b, i, w, bw, bh, this.own(i));
+    if (angle) { // everything on the board goes onto a layer of its own first
+      const c = this.layer ||= document.createElement('canvas'); c.width = table.width; c.height = table.height;
+      g = this.g = c.getContext('2d'); g.setTransform(this.dpr, 0, 0, this.dpr, (table.pad - w.x) * this.dpr, (table.pad - w.y) * this.dpr); mat();
+    }
     g.save();
     if (b.surge > 0 && !this.calm && match.winner === null) g.translate(Math.sin(this.age * 1.7) * s * 0.07, Math.cos(this.age * 2.3) * s * 0.09); // rumble
     if (this.shake[i] > 0) g.translate(0, Math.sin(this.shake[i] * 1.9) * Math.min(5, this.shake[i] * 0.35));
     g.beginPath(); g.rect(w.x, w.y, bw, bh); g.clip();
     const well = { x: w.x, y: w.y, w: bw, h: bh };
     if (b.roar > 0 && !this.calm && match.winner === null) g.translate(Math.sin(this.age * 2.1) * s * 0.06, 0);
-    if (match.winner === null) deathRoll(this, b, well);
     // Colorblind: gray tiles, flickering back to color at the end.
     const gray = b.gray > 0 && match.winner === null && (this.calm || b.gray > 42 || Math.floor(b.gray / 6) % 2 === 0);
     const tileOf = (c, scared, rock) => (rock ? this.sprites.rock(c) : (gray ? this.sprites.gray(c, scared ? 'scared' : 'normal') : this.sprites.block(c, scared)));
@@ -300,6 +356,7 @@ export class Renderer {
       if (!this.calm && k.s === IDLE) {
         const since = this.age - (this.landed.get(k) ?? -99);
         if (since < 14) { const q = Math.sin(since / 14 * Math.PI * 2) * (1 - since / 14) * 0.34; sy = 1 - q; sx = 1 + q * 0.6; } // landing squash
+        else if (this.stomped[i] > 22) dy = Math.sin((40 - this.stomped[i]) / 18 * Math.PI) * (0.3 + (x * 5 + y * 3) % 4 * 0.09); // thrown into the air by the foot
         else if (match.winner === i) dy = Math.abs(Math.sin((this.age + x * 5) * 0.13)) * 0.22; // winners dance
         else if (this.age - this.shifted[i] < 9) sx = Math.abs(Math.cos((this.age - this.shifted[i] + 1) / 10 * Math.PI)); // turning over to a new color
         else if (scared && !lost && !k.v) { const q = Math.sin(this.age * 0.42 + y) * 0.07; sy = 1 - Math.abs(q); sx = 1 + q * 0.4; dy = Math.max(0, q); } // danger wobble
@@ -391,37 +448,31 @@ export class Renderer {
       g.globalAlpha = 1;
     }
     g.restore();
+    if (angle) {
+      if (i === info.side) { this.lifted(b, px, py, tileOf); this.selector(px, py, w, bw, bh); }
+      g.globalCompositeOperation = 'source-atop'; g.fillStyle = `rgba(8,6,20,${0.5 * Math.abs(Math.sin(angle))})`; g.fillRect(w.x - table.pad, w.y - table.pad, bw + table.pad * 2, bh + table.pad * 2); // less light on it edge-on
+      g = this.g = screen; this.tipped(this.layer, w, angle);
+    }
+    const now = (y) => (angle ? w.y + bh / 2 + this.tip(angle, y - w.y - bh / 2).at : y); // where that height on the board is on the screen
 
     // What is acting on this board and for how much longer: one bar each, under one another.
     if (match.winner === null) {
       const k = this.k; let y = w.y + 4 * k;
       if (b.surge > 0 && !this.calm && Math.floor(this.age / 8) % 2) { g.strokeStyle = '#ff5a1f'; g.lineWidth = 6 * k; g.strokeRect(w.x - 5 * k, w.y - 5 * k, bw + 10 * k, bh + 10 * k); } // warning light
-      const bars = [...(b.stop > 0 ? [['Stop', Math.min(1, b.stop / 300), '#6fd6ff', '#ffffff']] : []), ...(b.surge > 0 ? [['Speed up', b.surge / C.SURGE_TICKS, '#ff8a1f', '#fff6dc']] : []), ...(b.gray > 0 ? [['Colorblind', b.gray / C.COLORBLIND_TICKS, '#8d8d98', '#fff6dc']] : []),
-        ...acting(this, b, i).filter(([n]) => n !== 'nap').map(([n, left, total]) => [ABILITIES[n].bar, left / total, ABILITIES[n].deep, ABILITIES[n].color]), ...(b.tricked ? [['Next power-up tricked', 1, ABILITIES.tricky.deep, ABILITIES.tricky.color]] : [])];
+      const bars = [...(b.topTimer > 0 ? [['Last chance!', 1 - b.topTimer / C.TOP_GRACE_TICKS, '#d92f2f', '#ffffff']] : []), ...(b.stop > 0 ? [['Stop', Math.min(1, b.stop / 300), '#6fd6ff', '#ffffff']] : []), ...(b.surge > 0 ? [['Speed up', b.surge / C.SURGE_TICKS, '#ff8a1f', '#fff6dc']] : []), ...(b.freeze > 0 ? [['Frozen', b.freeze / C.FREEZE_TICKS, '#6fdcff', '#ffffff']] : []), ...(b.gray > 0 ? [['Colorblind', b.gray / C.COLORBLIND_TICKS, '#8d8d98', '#fff6dc']] : []),
+        ...acting(this, b, i).filter(([n, left]) => n !== 'nap' && left > 0).map(([n, left, total]) => [ABILITIES[n].bar, left / total, ABILITIES[n].deep, ABILITIES[n].color]), ...(b.tricked ? [['Next power-up tricked', 1, ABILITIES.tricky.deep, ABILITIES.tricky.color]] : [])];
       for (const [text, part, fill, ink] of bars) { g.fillStyle = '#1e1728'; g.fillRect(w.x + 4 * k, y, bw - 8 * k, 16 * k); g.fillStyle = fill; g.fillRect(w.x + 6 * k, y + 2 * k, (bw - 12 * k) * part, 12 * k); g.fillStyle = '#ffffff40'; g.fillRect(w.x + 6 * k, y + 2 * k, (bw - 12 * k) * part, 3 * k); this.label(text, w.x + bw / 2, y + 8.5 * k, Math.min(13 * k, bw / text.length * 1.7), ink); y += 18 * k; }
     }
-    const guide = this.guide, own = i === info.side, shown = !guide || (own ? guide.mine && !this.arriving : guide.rival);
-    const h = own && shown ? this.hint : null, there = h && h.x === b.cursor.x && h.y === b.cursor.y && !!h.v === b.cursor.vertical;
-    if (h) this.spotlight(h, b, px, py, w, bw, bh, there, tileOf);
-    g.save(); g.beginPath(); g.rect(w.x - s, w.y - s, bw + s * 2, bh + s * 1.3); g.clip();
-    if (match.winner === null && shown) {
-      if (b.roar > 0 && !this.calm) g.translate(Math.sin(this.age * 2.7) * s * 0.17, Math.cos(this.age * 3.3) * s * 0.12);
-      deathRoll(this, b, well); this.cursor(b.cursor, px, py, own && !!guide);
-      if (own && guide?.you) this.you(b.cursor, px, py);
-      const c = b.cursor; onCursor(this, b, px(c.x), py(c.y + (c.vertical ? 1 : 0)), s * (c.vertical ? 1 : 2), s * (c.vertical ? 2 : 1));
-    }
-    if (b.freeze > 0) this.ice(b.cursor, px, py);
-    g.restore();
+    if (i === info.side && this.hint) this.spotlight(this.hint, b, px, py, w, bw, bh, tileOf);
+    if (i === info.side && match.winner === null && !angle) { this.lifted(b, px, py, tileOf); this.selector(px, py, w, bw, bh); }
     if (match.winner === null && b.nap > 0) { g.save(); g.beginPath(); g.rect(w.x, w.y, bw, bh); g.clip(); drawAbilities(this, b, i, well, true); g.restore(); }
-    // How full the whole board is, in the outer edge of the frame, since the top is not always in view.
-    const tall = this.tall[i], fullest = (ROWS - C.DANGER_ROWS) / ROWS, gx = slot ? w.x + bw + this.F * 0.3 : w.x - this.F * 0.3 - 5, hot = tall >= fullest;
-    g.fillStyle = '#1e1728'; g.fillRect(gx, w.y, 5, bh);
-    g.fillStyle = hot && this.age % 20 < 10 ? '#ffffff' : hot ? '#ff4a2e' : tall > 0.6 ? '#ffc93d' : '#7ddb55'; g.fillRect(gx + 1, w.y + (bh - 2) * (1 - tall) + 1, 3, (bh - 2) * tall);
+    if (this.wide && this.losing(i) && match.winner === null) this.label(b.topTimer ? 'Last chance!' : 'Almost out!', w.x + bw / 2, w.y + bh + this.F * 0.5, 14 * k, this.age % 20 < 10 ? '#ffffff' : '#ff7a62');
+    if (this.rows < ROWS) this.gauge(i, w.x - this.F * 0.5 - 2.5, w.y, 5, bh); // the top is not always in view
 
     for (const f of this.fx[i]) if (f.kind === 'word') { // slams in, hangs, floats off
-      const q = this.calm ? 1 : Math.min(1, f.t / 9), pop = this.calm ? 1 : q < 1 ? 2.4 - 1.4 * (1 - (1 - q) ** 3) : 1 + Math.max(0, 14 - f.t) * 0.012, size = s * f.big * (this.own(i) ? 1 : 0.8);
+      const q = this.calm ? 1 : Math.min(1, f.t / 9), pop = this.calm ? 1 : q < 1 ? 2.4 - 1.4 * (1 - (1 - q) ** 3) : 1 + Math.max(0, 14 - f.t) * 0.012, size = s * f.big * 0.82;
       g.font = `${textSize(size, this.dpr)}px ${FONT}`; const half = Math.min(bw / 2, g.measureText(f.text).width / 2);
-      g.save(); g.globalAlpha = Math.min(1, q * 2, (f.life - f.t) / 14); g.translate(Math.max(w.x + half, Math.min(w.x + bw - half, px(f.x + 0.5))), Math.max(w.y + size, py(f.y + b.rowsRisen - f.born - 0.5) - (this.calm ? 0 : f.t * s * 0.012))); g.rotate(-0.07); g.scale(pop, pop);
+      g.save(); g.globalAlpha = Math.min(1, q * 2, (f.life - f.t) / 14); g.translate(Math.max(w.x + half, Math.min(w.x + bw - half, px(f.x + 0.5))), Math.max(w.y + size, now(py(f.y + b.rowsRisen - f.born - 0.5)) - (this.calm ? 0 : f.t * s * 0.012))); g.rotate(-0.07); g.scale(pop, pop);
       this.label(f.text, 0, size * 0.09, size, f.deep, 'center', f.deep); this.label(f.text, 0, 0, size, f.color, 'center', f.deep); g.restore();
     }
     for (const f of this.fx[i]) {
@@ -447,32 +498,60 @@ export class Renderer {
     }
   }
 
-  // Where a player's held power-up is shown: beside the top of their board.
-  slotAt(slot) { const k = this.k, z = 60 * k; return { x: this.wings[slot].x, y: this.wells[slot].y + z / 2 + 2 * k, z }; }
+  // Where a player's held power-up is shown: the left end of the row under their board.
+  slotAt(slot) { const z = this.deck.h; return { x: this.deck.left + z / 2 + this.wells[slot].x - this.home, y: this.deck.y + z / 2, z }; }
   slot(b, i, info) {
-    const g = this.g, side = i ^ info.side, { x, y, z } = this.slotAt(side), pop = this.slotPop[i], mine = this.own(i), key = this.keyFor(i, 'POWER');
-    const arriving = this.flights.some((f) => f.board === i && f.kept), has = b.held !== null && !arriving, look = has && POWER_LOOK[b.held], u = Math.max(2, Math.round(z / 16));
+    const g = this.g, { x, y, z } = this.slotAt(i ^ info.side), pop = this.slotPop[i], u = Math.max(2, Math.round(z / 16));
+    const arriving = this.flights.some((f) => f.board === i && f.kept), has = b.held !== null && !arriving, look = has && POWER_LOOK[b.held];
     const plate = (d, c) => { g.fillStyle = c; g.fillRect(x - z / 2 - d, y - z / 2 - d + u, z + d * 2, z + d * 2 - u * 2); g.fillRect(x - z / 2 - d + u, y - z / 2 - d, z + d * 2 - u * 2, z + d * 2); };
     if (!has) { // an empty socket
-      plate(2, '#1e1728'); plate(-u, '#2f2840'); g.fillStyle = '#4c4366'; for (const [a, c] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) g.fillRect(x + a * z * 0.2 - u / 2, y + c * z * 0.2 - u / 2, u, u);
-      return onSlot(this, b, i, x, y, z);
+      plate(0, '#1e1728'); plate(-u, '#2f2840'); g.fillStyle = '#4c4366'; for (const [a, c] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) g.fillRect(x + a * z * 0.2 - u / 2, y + c * z * 0.2 - u / 2, u, u);
+      return onSlot(this, b, i, x, y, z * 0.9);
     }
-    // Loaded: rays behind it, a bright pulsing frame in its color, its name, and the button that fires it.
     const beat = this.calm ? 0.5 : 0.5 + 0.5 * Math.sin(this.age * 0.13);
-    if (!this.calm) { g.save(); g.translate(x, y); g.globalAlpha = mine ? 0.55 : 0.3; g.fillStyle = look.color; for (let k = 0; k < 8; k++) { g.rotate(Math.PI / 4); const far = z * (0.72 + 0.1 * Math.sin(this.age * 0.1 + k * 2.4)); g.save(); g.rotate(this.age * 0.012); g.fillRect(z * 0.4, -u, far - z * 0.4, u * 2); g.restore(); } g.restore(); }
-    plate(u + 3, '#1e1728'); plate(u + 1, beat > 0.7 ? '#ffffff' : look.color);
-    const q = z * (this.calm ? 0.96 : 0.96 + beat * 0.05 + pop * 0.045);
+    plate(0, '#1e1728'); plate(-1, beat > 0.7 ? '#ffffff' : look.color); plate(-u, look.deep);
+    const q = z * (this.calm ? 0.86 : 0.86 + beat * 0.05 + pop * 0.045);
     g.save(); g.imageSmoothingQuality = 'high'; g.drawImage(this.icon(b.held), x - q / 2, y - q / 2, q, q); g.restore();
     if (pop && !this.calm) { g.globalAlpha = pop / 14; const d = (14 - pop) * z * 0.05; g.strokeStyle = '#ffffff'; g.lineWidth = u * 1.5; g.strokeRect(x - z / 2 - d, y - z / 2 - d, z + d * 2, z + d * 2); g.globalAlpha = 1; }
-    this.label(look.name, x, y + z / 2 + 17 * this.k, 17 * this.k, look.color);
-    if (mine && key && info.mode !== 'tutorial') this.key(key, x + (side ? -1 : 1) * z * 0.46, y - z * 0.42);
-    onSlot(this, b, i, x, y, z);
+    onSlot(this, b, i, x, y, z * 0.9);
   }
-  // A small picture of the button or key.
-  key(name, x, y) {
-    const g = this.g, face = ['A', 'B', 'X', 'Y', 'Circle', 'Triangle'].includes(name);
-    if (face) { this.keys ||= {}; const img = this.keys[name] ||= pixelButton(name), d = Math.max(1, Math.round(24 * this.k * this.dpr / 13)) * 13 / this.dpr; g.imageSmoothingEnabled = false; g.drawImage(img, x - d / 2, y - d / 2, d, d); g.imageSmoothingEnabled = true; return; }
-    g.font = `${textSize(13 * this.k, this.dpr)}px ${FONT}`; const k = this.k, w = g.measureText(name).width + 10 * k; g.fillStyle = '#1e1728'; g.fillRect(x - w / 2 - 2, y - 10 * k, w + 4, 20 * k); g.fillStyle = '#e9e4f5'; g.fillRect(x - w / 2, y - 8 * k, w, 14 * k); this.label(name, x, y - 0.5, 13 * k, '#1e1728', 'center', null);
+  // Beside the slot: what double tapping would do, and the meter of the special with what sets that off.
+  belt(b, i, match) {
+    const { k, deck } = this, slot = i ^ this.side, off = this.wells[slot].x - this.home, x = deck.left + deck.h + 10 * k + off, w = this.meterWidth(), mine = this.own(i), over = match.winner !== null;
+    if (b.ability) { meter(this, b, this.stage.chars[slot], x, deck.y + deck.h - 35 * k, w, 34 * k, mine && !over ? this.specialKey || 'tap!' : 'ready!'); gain(this, b, i, this.wells[slot]); }
+    const look = b.held !== null && !over && POWER_LOOK[b.held]; if (look) this.label(mine ? `${look.name}: ${this.powerKey || 'double tap'}` : look.name, x, deck.y + 8 * k, Math.min(14 * k, w / (look.name.length + 12) * 1.75), look.color, 'left');
+  }
+  // The row on top: the clock, and how the other side is doing, which is you while you peek.
+  top(match, info) {
+    const { g, k, bar } = this, timed = match.blitz?.seconds, sec = timed ? Math.ceil(match.left / C.TICKS_PER_SECOND) : Math.floor(match.clock / C.TICKS_PER_SECOND), ink = timed && sec <= 10 ? '#ff7a62' : '#fff6dc', lives = match.blitz?.lives ? match.boards[0].lives : null;
+    const w = this.wide ? 0 : 88 * k, h = 40 * k, x = bar.right - w, y = bar.top + 2 * k;
+    if (info.mode !== 'tutorial') { // no clock while learning
+      const W = (this.wide ? 88 : 78) * k, X = x - W - (this.wide ? 0 : 6 * k); g.fillStyle = '#1e1728'; g.fillRect(X, y, W, h); g.fillStyle = '#3b2a5a'; g.fillRect(X + 3 * k, y + 3 * k, W - 6 * k, h - 6 * k); g.fillStyle = '#6b4fa0'; g.fillRect(X + 3 * k, y + 3 * k, W - 6 * k, 2 * k);
+      this.label(`${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, X + W / 2, y + 15 * k, 19 * k, ink, 'center', null);
+      if (lives !== null) this.hearts(X + W / 2, y + 26 * k, lives, Math.max(1, Math.round(1.1 * k * this.dpr)) / this.dpr); else if (match.blitz) this.label(`Speed ${match.boards[0].level + 1}`, X + W / 2, y + 30.5 * k, 11 * k, '#cfc6e4', 'center', null);
+      else { const quick = speedBonus(sec); this.label(`Lv ${match.boards[0].level + 1}`, X + 8 * k, y + 30.5 * k, 11 * k, '#cfc6e4', 'left', null); this.label(`x${quick.toFixed(1)}`, X + W - 8 * k, y + 30.5 * k, 12 * k, quick > 1 ? '#ffe14a' : '#8d86a8', 'right', null); } // what winning now would do to the score
+    }
+    if (this.wide) return; // the rest is there to see
+    const i = this.peek > 0.5 ? info.side : 1 - info.side, slot = i ^ info.side, b = match.boards[i], id = this.stage.chars[slot], [lite, dark] = who(id).theme.frame, hit = this.calm ? 0 : this.pose[i].hit, jolt = Math.sin(hit * 1.9) * hit * 0.1 * k;
+    g.fillStyle = '#1e1728'; g.fillRect(x + jolt, y, w, h); const losing = this.losing(i) && match.winner === null, lit = losing && (this.calm || this.age % 20 < 10); if (lit) { g.fillStyle = '#ff4a2e'; g.fillRect(x - 3 * k, y - 3 * k, w + 6 * k, h + 6 * k); }
+    g.fillStyle = hit > 30 ? '#ffffff' : lit ? '#b3202a' : dark; g.fillRect(x + 2 * k + jolt, y + 2 * k, w - 4 * k, h - 4 * k); g.fillStyle = lite; g.fillRect(x + 2 * k + jolt, y + 2 * k, w - 4 * k, 2 * k);
+    const mood = b.nap ? 'blink' : this.pose[i].toss > 6 || this.shout[i] ? 'happy' : hit > 8 || b.freeze || b.roar || b.roll || b.shift || b.danger ? 'worried' : (this.age + i * 97) % 210 < 8 ? 'blink' : 'normal', z = 36 * k;
+    g.imageSmoothingEnabled = false; g.drawImage(sprite(id, mood, this.stage.wear[slot]), 0, HEAD, SIZE, SIZE, x + 4 * k + jolt, y + 2 * k, z, z); g.imageSmoothingEnabled = true;
+    this.gauge(i, x + 42 * k + jolt, y + 4 * k, 9 * k, h - 8 * k);
+    // The power-up they hold, or an empty socket.
+    const q = 28 * k, px = x + 55 * k + jolt, py = y + 6 * k, pop = this.calm ? 0 : this.slotPop[i] * 0.4 * k; g.fillStyle = '#1e1728'; g.fillRect(px, py, q, q);
+    if (b.held !== null) { g.fillStyle = POWER_LOOK[b.held].color; g.fillRect(px - pop, py - pop, q + pop * 2, q + pop * 2); g.drawImage(this.icon(b.held), px + 2 * k - pop, py + 2 * k - pop, q - 4 * k + pop * 2, q - 4 * k + pop * 2); } else { g.fillStyle = '#2f2840'; g.fillRect(px + 2 * k, py + 2 * k, q - 4 * k, q - 4 * k); }
+    const n = this.banner[i]; if (n && !n.good && match.winner === null) { // news from over there
+      const text = n.ability ? n.text || ABILITIES[n.ability].hit : n.shove ? `Shoved ${n.shove}!` : POWER_LOOK[n.kind].hit; g.globalAlpha = Math.min(1, (n.life - n.t) / 10); this.label(text, x + w, y + h + 10 * k, 15 * k, '#ffe14a', 'right'); g.globalAlpha = 1;
+    }
+    else if (losing) this.label(b.topTimer ? 'Last chance!' : 'Almost out!', x + w, y + h + 10 * k, 15 * k, lit ? '#ffffff' : '#ff7a62', 'right');
+  }
+  // Near the top for long enough to mean it: a third of a second in, and the same out.
+  losing(i) { return this.near[i] > 20; }
+  // How full a board is. It turns red near the top.
+  gauge(i, x, y, w, h) {
+    const g = this.g, tall = this.tall[i], hot = tall >= (ROWS - C.DANGER_ROWS) / ROWS, n = Math.max(1, w * 0.2);
+    g.fillStyle = '#1e1728'; g.fillRect(x, y, w, h); g.fillStyle = hot && this.age % 20 < 10 ? '#ffffff' : hot ? '#ff4a2e' : tall > 0.6 ? '#ffc93d' : '#7ddb55'; g.fillRect(x + n, y + n + (h - n * 2) * (1 - tall), w - n * 2, (h - n * 2) * tall);
   }
   // While a power-up is held, lights in its color run around the board's frame.
   armed(b, i, w, bw, bh, mine) {
@@ -490,19 +569,6 @@ export class Renderer {
     if (!this.calm) for (let n = 0; n * u * 2 < W; n++) { const t = Math.max(0, Math.round(2.6 + Math.sin(n * 2.3 + this.age * 0.27) * 1.6 + Math.sin(n * 0.7 - this.age * 0.17) * 1.8)); g.globalAlpha = base; g.fillStyle = lite; g.fillRect(x + n * u * 2, y - t * u, u * 2, t * u); if (t > 2) { g.fillStyle = '#fff6dc'; g.fillRect(x + n * u * 2, y - (t - 2) * u, u * 2, (t - 2) * u); } }
     const f = this.lit[i] / 50; if (f && !this.calm) { g.globalAlpha = base * f; g.lineWidth = u * 3 * f; const d = (1 - f) * 40 * k; g.strokeStyle = '#ffffff'; g.strokeRect(x - d, y - d, W + d * 2, H + d * 2); g.globalAlpha = base * Math.max(0, f - 0.7) * 2; g.fillStyle = '#ffffff'; g.fillRect(w.x, w.y, bw, bh); }
     g.restore();
-  }
-  // Beside the board: light streaming out from behind the character, and over their head the button to press.
-  blaze(x, foot, z, id) {
-    const g = this.g, [lite] = who(id).theme.frame, cy = foot - 30 * z;
-    for (let n = 0; n < 12; n++) { const a = n * Math.PI / 6 + (this.calm ? 0 : this.age * 0.012); g.save(); g.translate(x, cy); g.rotate(a); g.globalAlpha = n % 2 ? 0.5 : 0.28; g.fillStyle = n % 2 ? lite : '#fff6dc'; for (let q = 0; q < 6; q++) g.fillRect((13 + q * 4) * z, -(1.5 + q * 0.55) * z, 4 * z + 0.5, (3 + q * 1.1) * z); g.restore(); }
-    g.globalAlpha = 1;
-  }
-  call(b, x, y, wide, id, mine, i) {
-    const g = this.g, k = this.k, look = ABILITIES[b.ability], [lite] = who(id).theme.frame, on = this.calm || this.age % 30 < 18, bob = this.calm ? 0 : Math.round(Math.sin(this.age * 0.16) * 3) * k, name = mine && this.keyFor(i, 'SPECIAL'), h = (name ? 64 : 26) * k, W = Math.min(wide, 124 * k), Y = y - h - bob, u = Math.max(2, Math.round(3 * k));
-    g.fillStyle = '#1e1728'; g.fillRect(x - W / 2 - u, Y - u, W + u * 2, h + u * 2); g.fillRect(x - u * 3, Y + h + u, u * 6, u); g.fillRect(x - u * 2, Y + h + u * 2, u * 4, u);
-    g.fillStyle = on ? lite : '#fff6dc'; g.fillRect(x - W / 2, Y, W, h); g.fillRect(x - u * 2, Y + h, u * 4, u); g.fillStyle = look.deep; g.fillRect(x - W / 2 + u, Y + u, W - u * 2, h - u * 2);
-    g.font = `${textSize(20 * k, this.dpr)}px ${FONT}`; const size = Math.min(20 * k, 20 * k * (W - u * 6) / g.measureText(look.name).width);
-    this.label(look.name, x, Y + 13 * k, size, look.color); if (name) { g.save(); g.translate(x, Y + 41 * k); g.scale(1.6, 1.6); this.key(name, 0, 0); g.restore(); }
   }
   icon(kind) { this.icons ||= new Sprites(184); return this.icons.icon(kind); }
 
@@ -638,69 +704,76 @@ export class Renderer {
     });
   }
 
-  // Tutorial: the board goes dark except for the tiles to move, which swell in turn under a bouncing arrow.
-  // No outline, or it would look like a second selector. Once the selector is there they flash.
-  spotlight(h, b, px, py, w, bw, bh, there, tileOf) {
-    const g = this.g, s = this.s, cells = [[h.x, h.y], h.v ? [h.x, h.y + 1] : [h.x + 1, h.y]], t = this.calm ? 0 : performance.now() / 1000, beat = Math.floor(t * 3) % 2;
-    g.fillStyle = there ? '#0a061450' : '#0a06148c'; g.fillRect(w.x, w.y, bw, bh);
+  // Tutorial: the board goes dark except for the tiles to move, and a hand shows the drag.
+  spotlight(h, b, px, py, w, bw, bh, tileOf) {
+    const g = this.g, s = this.s, cells = [[h.x, h.y], h.v ? [h.x, h.y + 1] : [h.x + 1, h.y]], t = this.calm ? 0.6 : performance.now() / 1000 % 1.7;
+    g.fillStyle = '#0a06148c'; g.fillRect(w.x, w.y, bw, bh);
     g.save(); g.beginPath(); g.rect(w.x, w.y, bw, bh); g.clip();
     b.grid.forEach((r, y) => r.forEach((k, x) => { if (k?.c >= C.POWER_BASE && k.s === IDLE) g.drawImage(tileOf(k.c, false), px(x), py(y), s, s); })); // power-ups stay lit too
-    cells.forEach(([x, y], n) => {
-      const k = b.grid[y][x]; if (!k || k.g || k.s !== IDLE) return;
-      const z = s * (1 + 0.12 * Math.max(0, Math.sin(t * 6 + n * Math.PI))), cx = px(x) + s / 2, cy = py(y) + s / 2;
-      g.drawImage(tileOf(k.c, false), cx - z / 2, cy - z / 2, z, z);
-      if (there && beat) { g.fillStyle = '#ffffff73'; g.fillRect(cx - z / 2, cy - z / 2, z, z); }
-    });
+    for (const [x, y] of cells) { const k = b.grid[y][x]; if (k && !k.g && k.s === IDLE) { g.drawImage(tileOf(k.c, false), px(x), py(y), s, s); g.strokeStyle = '#7dff6a'; g.lineWidth = s * 0.07; g.strokeRect(px(x), py(y), s, s); } }
     g.restore();
-    if (!there) this.arrow(px(h.x) + (h.v ? 1 : 2) * s / 2, py(h.y + (h.v ? 1 : 0)) - s * (beat ? 0.4 : 0.18), '#7dff6a');
+    const [from, to] = h.v ? [cells[1], cells[0]] : cells, q = Math.max(0, Math.min(1, (t - 0.45) / 0.6)), e = q * q * (3 - 2 * q); if (this.held.length) return;
+    if (!this.cursor?.on) this.hand(px(from[0] + (to[0] - from[0]) * e) + s * 0.5, py(from[1] + (to[1] - from[1]) * e) + s * 0.5, t > 0.25 && t < 1.3);
   }
-  arrow(cx, tip, color) { // stepped, so it matches the pixel art
-    const g = this.g, u = Math.max(2, Math.round(this.s * 0.16)), rows = [1, 3, 5, 7, 3, 3, 3];
-    rows.forEach((n, k) => { g.fillStyle = '#1e1728'; g.fillRect(cx - (n / 2 + 1) * u, tip - (k + 2) * u, (n + 2) * u, 3 * u); });
-    rows.forEach((n, k) => { g.fillStyle = color; g.fillRect(cx - n / 2 * u, tip - (k + 1) * u, n * u, u + 0.5); });
+  // A pointing hand with its fingertip at x, y.
+  hand(x, y, down) {
+    const g = this.g, u = Math.max(2, Math.round(this.s * 0.075)), rows = ['...kk.......', '..kwwk......', '..kwwk......', '..kwwkkk....', '..kwwkwwkk..', '..kwwkwwkwk.', 'kkkwwwwwwwwk', 'kwwwwwwwwwwk', '.kwwwwwwwwwk', '..kwwwwwwwk.', '...kwwwwwwk.', '...kkkkkkkk.'], d = down ? 0 : u * 3;
+    if (down) { g.strokeStyle = '#ffffffb0'; g.lineWidth = u; g.beginPath(); g.arc(x, y, u * 4.5, 0, 7); g.stroke(); }
+    rows.forEach((r, j) => [...r].forEach((c, i) => { if (c !== '.') { g.fillStyle = c === 'k' ? '#1e1728' : '#fff6dc'; g.fillRect(x + (i - 4) * u + d, y + j * u + d, u + 0.4, u + 0.4); } }));
   }
-  // A tag riding above the selector.
-  you(c, px, py) {
-    const g = this.g, s = this.s, w = c.vertical ? 1 : 2, x = px(c.x) + w * s / 2, y = py(c.y + (c.vertical ? 1 : 0)) - s * (this.calm || this.age % 40 < 20 ? 0.24 : 0.36), u = Math.max(1, Math.round(s * 0.09)), W = s * 1.5, H = s * 0.8;
-    g.fillStyle = '#1e1728'; g.fillRect(x - W / 2 - u, y - H - u * 3, W + u * 2, H + u * 2); g.fillRect(x - u * 3, y - u, u * 6, u); g.fillRect(x - u * 2, y, u * 4, u);
-    g.fillStyle = '#ffe14a'; g.fillRect(x - W / 2, y - H - u * 2, W, H); g.fillRect(x - u * 2, y - u * 2, u * 4, u); g.fillRect(x - u, y - u, u * 2, u);
-    this.label('You', x, y - H / 2 - u * 1.6, s * 0.74, '#1e1728', 'center', null);
+  // Tutorial: the double tap, which works anywhere on the screen.
+  coachHand() {
+    if (this.cursor?.on) return; // keys have no use for a pointing hand
+    const s = this.s, t = this.calm ? 0.1 : performance.now() / 1000, x = this.wells[0].x + s * COLS / 2, y = this.wells[0].y + s * this.rows * 0.62;
+    const q = t % 1.5; this.hand(x, y, q < 0.14 || (q > 0.28 && q < 0.42));
   }
-  // Tutorial: the player's character throws the selector, which swoops around the board and slams into place.
-  arrive() { this.guide.from = this.age; this.pose[this.side].toss = 28; }
-  get arriving() { return this.guide?.from !== undefined && !this.calm && this.age - this.guide.from < ARRIVE; }
-  arrival(match, info) {
-    if (this.guide?.from === undefined || this.calm) return;
-    const g = this.g, s = this.s, i = info.side, w = this.wells[0], c = match.boards[i].cursor, t = this.age - this.guide.from;
-    const ex = w.x + (c.x + 1) * s, ey = this.middle(i, c.y), sx = this.wings[0].x + s, sy = w.y + s * this.rows - s * 1.6;
-    if (t < ARRIVE) {
-      for (const lag of [12, 9, 6, 3, 0]) {
-        const p = (t - 8 - lag) / (ARRIVE - 8); if (p <= 0) continue;
-        const left = 1 - p * p * (3 - 2 * p), a = p * Math.PI * 2, dx = (sx - ex) * left, dy = (sy - ey) * left, z = 1 + Math.sin(Math.min(1, p * 1.1) * Math.PI) * 0.8;
-        g.save(); g.globalAlpha = lag ? 0.4 - lag * 0.026 : 1; g.translate(ex + dx * Math.cos(a) - dy * Math.sin(a), ey + dx * Math.sin(a) + dy * Math.cos(a)); g.rotate(Math.round(left * 24) * Math.PI / 6); g.scale(z, z);
-        this.cursor({ x: 0, y: 0, vertical: false }, () => -s, () => -s / 2, true); g.restore();
-      }
-      return;
-    }
-    const q = (t - ARRIVE) / 26; if (q >= 1) return; // where it lands: a white flash and a square ring thrown outward
-    g.save(); g.globalAlpha = 1 - q; if (q < 0.4) { g.fillStyle = '#fff'; g.fillRect(ex - s, ey - s / 2, s * 2, s); }
-    for (const [d, color] of [[0, '#ffe14a'], [0.5, '#ffffff']]) { const o = s * (0.2 + q * 2.6 + d); g.strokeStyle = color; g.lineWidth = s * 0.2 * (1 - q) + 1; g.strokeRect(ex - s - o, ey - s / 2 - o, s * 2 + o * 2, s + o * 2); }
-    g.restore();
+  // Tiles under a finger: they rise off the board and lean the way they are being dragged. Below them, ones that would not budge shake.
+  slip(k) { if (k && !this.slips.some((q) => q.k === k)) this.slips.push({ k, t: 14 }); }
+  lifted(b, px, py, tileOf) {
+    if (!this.held.length && !this.slips.length) return;
+    const g = this.g, s = this.s; this.slips = this.slips.filter((q) => q.t-- > 0);
+    b.grid.forEach((r, y) => r.forEach((k, x) => {
+      if (!k || k.g || y >= ROWS) return; const h = this.held.find((q) => q.k === k), slip = this.slips.find((q) => q.k === k); if ((!h && !slip) || k.s === CLEAR || k.mix) return;
+      const f = k.s === SWAP ? k.t / C.SWAP_TICKS : 0, lean = (v) => Math.max(-0.42, Math.min(0.42, v)), z = s * (h ? 1.14 : 1), X = px(x - k.dx * f + (h ? lean(h.dx) : 0)) + (slip && !this.calm ? Math.sin(slip.t * 1.7) * s * 0.08 : 0) - (z - s) / 2, Y = py(y - k.dy * f + (h ? lean(h.dy) : 0)) - (z - s) / 2;
+      if (h) { g.fillStyle = '#00000060'; g.fillRect(X + s * 0.06, Y + s * 0.12, z, z); }
+      g.drawImage(tileOf(k.c, !!k.v, k.rock), X, Y, z, z); if (k.goo) gooTile(this, X, Y, z, z, x * 3 + y);
+      if (h) { g.strokeStyle = '#ffffff'; g.lineWidth = Math.max(2, s * 0.07); g.strokeRect(X, Y, z, z); }
+    }));
   }
 
-  // Frozen selector: locked inside a block of ice.
-  ice(c, px, py) {
-    const g = this.g, s = this.s, w = c.vertical ? 1 : 2, h = c.vertical ? 2 : 1, x = px(c.x) - s * 0.22, y = py(c.y + h - 1) - s * 0.22, W = w * s + s * 0.44, H = h * s + s * 0.44;
-    g.globalAlpha = 0.62; box(g, x, y, W, H, s * 0.25, '#9fe8ff'); g.globalAlpha = 1;
-    g.strokeStyle = '#fff'; g.lineWidth = s * 0.12; g.beginPath(); g.roundRect(x, y, W, H, s * 0.25); g.stroke();
-    g.lineCap = 'round'; g.beginPath(); g.moveTo(x + W * 0.15, y + H * 0.5); g.lineTo(x + W * 0.32, y + H * 0.2); g.moveTo(x + W * 0.3, y + H * 0.6); g.lineTo(x + W * 0.45, y + H * 0.3); g.stroke();
-  }
-
-  // The character: reacts to danger, combos and the result.
   // Survival lives, centered on x. u: size of an art pixel.
   hearts(x, y, left, u) {
     const g = this.g, art = ['.kkk.kkk.', 'krrrkrrrk', 'krrrrrrrk', '.krrrrrk.', '..krrrk..', '...krk...', '....k....'];
     for (let n = 0; n < 3; n++) art.forEach((r, j) => [...r].forEach((c, k) => { if (c !== '.') { g.fillStyle = c === 'k' ? '#1e1728' : n < left ? '#ff4a3a' : '#4a4360'; g.fillRect(Math.round(x - 14.5 * u + n * 10 * u + k * u), Math.round(y + j * u), u, u); } }));
+  }
+
+  // ---- the end ----
+  falls(b, i, match) { return match.winner !== null && !this.calm && (match.blitz ? b.dead : match.winner !== i); }
+  // The losing stack comes apart in slow motion under one big word.
+  // A stack going to pieces, t seconds in: a white flash, a moment's wait, then every block tumbles down. slow: how long the fall takes.
+  tumble(grid, rise, i, t, wait, slow) {
+    const { g, s } = this, w = this.wells[i ^ this.side], dt = Math.max(0, t - wait);
+    for (let y = 0; y < grid.length; y++) for (let x = 0; x < COLS; x++) {
+      const c = grid[y][x]; if (!c || c.s === CLEAR) continue;
+      const n = y * 8 + x, p = Math.max(0, dt - (ROWS - 1 - Math.min(ROWS - 1, y)) * 0.02 - rnd(n) * 0.12) / slow, img = c.g ? this.sprites.stone(1, 1) : this.sprites.block(c.c, true), py = this.middle(i, y + rise);
+      if (!p && py < w.y - s) continue;
+      g.save(); g.translate(w.x + (x + 0.5) * s + (x - 2.5) * s * 2.9 * p * (0.6 + rnd(n + 3)), py - s * 7.5 * p * (0.4 + rnd(n + 8)) + s * 26 * p * p); g.rotate(Math.round((rnd(n + 5) - 0.5) * 20 * p) / 4); g.drawImage(img, -s / 2, -s / 2, s, s);
+      if (t < 0.12) { g.globalAlpha = 0.8; g.fillStyle = '#fff'; g.fillRect(-s / 2, -s / 2, s, s); } g.restore();
+    }
+  }
+
+  finale(match, info) {
+    const g = this.g, { W, H, k } = this, t = this.ended / 60;
+    match.boards.forEach((b, i) => {
+      if (!this.falls(b, i, match) || !this.sees(i)) return;
+      this.tumble(b.grid, b.riseAcc / C.RISE_UNITS, i, t, 0.25, SLOW);
+    });
+    g.fillStyle = `rgba(16,6,26,${Math.min(0.42, t * 0.6)})`; g.fillRect(0, 0, W, H);
+    if (t < 0.5 && !this.calm) { g.fillStyle = `rgba(255,255,255,${0.9 * (1 - t * 2)})`; g.fillRect(0, 0, W, H); }
+    const f = this.calm ? 1 : (t - 0.55) / 0.2; if (f <= 0) return;
+    const word = match.winner === 'draw' ? 'DRAW!' : match.blitz ? (match.boards[0].dead ? 'OUT OF LIVES!' : 'TIME!') : match.winner === info.side ? 'YOU WIN!' : 'YOU LOSE!', z = 1 + (1 - Math.min(1, f)) ** 3 * 3, u = 4 * k;
+    g.save(); g.globalAlpha = Math.min(1, f * 2); g.translate(W / 2, H * 0.5); g.rotate(-0.06); g.scale(z, z); g.fillStyle = '#1e1728'; g.fillRect(-W, -42 * k, W * 2, 84 * k); g.fillStyle = '#d8481f'; g.fillRect(-W, -42 * k + u, W * 2, 84 * k - u * 2); g.fillStyle = '#ff7a4a'; g.fillRect(-W, -42 * k + u, W * 2, u);
+    this.label(word, 0, 3 * k, (word.length > 9 ? 44 : 66) * k); g.restore();
   }
 
   // Full-length beside their board. They throw what they send, reel when hit, and jump for a good match.
@@ -714,8 +787,6 @@ export class Renderer {
     const primed = b.ready && !over; if (primed) this.blaze(wing.x, foot, z, id);
     actor(g, id, wing.x + inward * (swing * 9 - reel * 6) * z, foot, { mood: look, wear: this.stage.wear[slot], z, flip: !!slot, lean, hop, snap, breath: !calm && !lost && Math.sin(t * (b.danger ? 9 : 2.6) + i * 2) > 0.2 ? 1 : 0, flash: !calm && hit > 33 ? 0.85 : 0 });
     let size = 17 * k; g.font = `${textSize(size, this.dpr)}px ${FONT}`; size = Math.max(9 * k, Math.min(size, size * wing.w * 0.94 / g.measureText(info.names[i]).width)); this.label(info.names[i], wing.x, foot + 17 * k, size, who(id).theme.frame[0]);
-    if (b.ability) { meter(this, b, id, w.x - this.F, w.y + bh + this.F + 6 * k, bw + this.F * 2, 20 * k, true); gain(this, b, i, w); }
-    if (primed && shout <= 40) this.call(b, wing.x, foot - z * 60 - 8 * k, wing.w * 0.94, id, this.own(i), i);
     if (shout > 40 && !over) {
       const text = who(id).shout, h = Math.min(24 * k, wing.w * 0.15);
       g.save(); g.globalAlpha = Math.min(1, shout / 10); g.translate(wing.x, foot - z * 60 - h - hop * z); g.rotate(slot ? 0.07 : -0.07);
@@ -724,37 +795,19 @@ export class Renderer {
       this.label(text, 0, 1, h, who(id).theme.frame[1], 'center', null); g.restore();
     }
   }
-
-  // ---- the end ----
-  falls(b, i, match) { return match.winner !== null && !this.calm && (match.blitz ? b.dead : match.winner !== i); }
-  // The losing stack comes apart in slow motion under one big word.
-  finale(match, info) {
-    const g = this.g, { W, H, s, k } = this, t = this.ended / 60, bw = s * COLS;
-    match.boards.forEach((b, i) => {
-      if (!this.falls(b, i, match)) return;
-      const w = this.wells[i ^ info.side], dt = Math.max(0, t - 0.25);
-      for (let y = 0; y < b.grid.length; y++) for (let x = 0; x < COLS; x++) {
-        const c = b.grid[y][x]; if (!c || c.s === CLEAR) continue;
-        const n = y * 8 + x, p = Math.max(0, dt - (15 - Math.min(15, y)) * 0.02 - rnd(n) * 0.12) / SLOW, img = c.g ? this.sprites.stone(1, 1) : this.sprites.block(c.c, true), py = this.middle(i, y + b.riseAcc / C.RISE_UNITS);
-        if (!p && py < w.y - s) continue;
-        g.save(); g.translate(w.x + (x + 0.5) * s + (x - 3.5) * s * 2.9 * p * (0.6 + rnd(n + 3)), py - s * 7.5 * p * (0.4 + rnd(n + 8)) + s * 26 * p * p); g.rotate(Math.round((rnd(n + 5) - 0.5) * 20 * p) / 4); g.drawImage(img, -s / 2, -s / 2, s, s);
-        if (t < 0.12) { g.globalAlpha = 0.8; g.fillStyle = '#fff'; g.fillRect(-s / 2, -s / 2, s, s); } g.restore();
-      }
-    });
-    g.fillStyle = `rgba(16,6,26,${Math.min(0.42, t * 0.6)})`; g.fillRect(0, 0, W, H);
-    if (t < 0.5 && !this.calm) { g.fillStyle = `rgba(255,255,255,${0.9 * (1 - t * 2)})`; g.fillRect(0, 0, W, H); }
-    const f = this.calm ? 1 : (t - 0.55) / 0.2; if (f <= 0) return;
-    const word = match.winner === 'draw' ? 'DRAW!' : match.blitz ? (match.boards[0].dead ? 'OUT OF LIVES!' : 'TIME!') : 'BURIED!', z = 1 + (1 - Math.min(1, f)) ** 3 * 3, u = 4 * k;
-    g.save(); g.globalAlpha = Math.min(1, f * 2); g.translate(W / 2, H * 0.5); g.rotate(-0.06); g.scale(z, z); g.fillStyle = '#1e1728'; g.fillRect(-W, -62 * k, W * 2, 124 * k); g.fillStyle = '#d8481f'; g.fillRect(-W, -62 * k + u, W * 2, 124 * k - u * 2); g.fillStyle = '#ff7a4a'; g.fillRect(-W, -62 * k + u, W * 2, u);
-    this.label(word, 0, 3 * k, (word.length > 9 ? 78 : 104) * k); g.restore();
+  blaze(x, foot, z, id) {
+    const g = this.g, [lite] = who(id).theme.frame, cy = foot - 30 * z;
+    for (let n = 0; n < 12; n++) { const a = n * Math.PI / 6 + (this.calm ? 0 : this.age * 0.012); g.save(); g.translate(x, cy); g.rotate(a); g.globalAlpha = n % 2 ? 0.5 : 0.28; g.fillStyle = n % 2 ? lite : '#fff6dc'; for (let q = 0; q < 6; q++) g.fillRect((13 + q * 4) * z, -(1.5 + q * 0.55) * z, 4 * z + 0.5, (3 + q * 1.1) * z); g.restore(); }
+    g.globalAlpha = 1;
   }
 
-  // The selector: a dotted outline around the two chosen blocks. bold: it flashes, for the tutorial.
-  cursor(c, px, py, bold = false) {
-    const g = this.g, s = this.s, w = c.vertical ? 1 : 2, h = c.vertical ? 2 : 1;
+  // The selector: a dotted outline around the two chosen blocks, for whoever plays with keys or a controller. bold: it flashes, for the tutorial.
+  selector(px, py, { x: left, y: top }, bw, bh) {
+    const c = this.cursor; if (!c?.on) return;
+    const bold = !!this.hint, g = this.g, s = this.s, w = c.vertical ? 1 : 2, h = c.vertical ? 2 : 1;
     const x = px(c.x), y = py(c.y + h - 1), lw = Math.max(2, s * 0.13);
     const out = this.calm || this.age % 32 < 16 ? 0 : s * 0.05; // gentle two-step pulse
-    g.save();
+    g.save(); g.beginPath(); g.rect(left - s * 0.15, top - s * 0.15, bw + s * 0.3, bh + s * 0.3); g.clip();
     const lit = bold && (this.calm || this.age % 24 < 12);
     if (bold) { g.fillStyle = lit ? '#ffe14a70' : '#ffffff1c'; g.fillRect(x, y, w * s, h * s); }
     g.lineCap = 'round';

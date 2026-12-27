@@ -70,15 +70,32 @@ const DRAW = {
     if (!v.calm && beat < 14) RAINBOW.forEach((c, k) => { g.globalAlpha = 0.42 * (1 - beat / 14); g.fillStyle = c; g.fillRect(r.x, r.y + (beat / 14) * (r.h + s * 4) - s * (k * 0.6 + 1), r.w, s * 0.6 + 0.5); });
     g.globalAlpha = 1;
   },
-  // Churning river water at both ends, and arrows that say which way everything turns.
+  // Churning river water at both ends.
   roll(v, b, r) {
     const { g, s } = v, u = Math.max(2, Math.round(s / 6)), a = spin(v), on = Math.min(1, b.roll / 20);
     for (const up of [0, 1]) for (let x = 0; x < r.w; x += u) {
-      const wave = (q, z) => Math.round((s * z * (up ? 0.6 : 1) + Math.sin(x / s * 1.4 + a * q * (up ? 1 : -1)) * s * 0.32) / u) * u * on, h1 = wave(0.11, 1.15), h2 = wave(0.17, 0.75), y = (h) => (up ? r.y + r.h - h : r.y), w = Math.min(u + 0.5, r.w - x);
+      const wave = (q, z) => Math.round((s * z * (up ? 0.6 : 1) + Math.sin(x / s * 1.4 + a * q * (up ? 1 : -1)) * s * 0.16) / u) * u * on, h1 = wave(0.11, 0.5), h2 = wave(0.17, 0.3), y = (h) => (up ? r.y + r.h - h : r.y), w = Math.min(u + 0.5, r.w - x);
       g.globalAlpha = 0.72; g.fillStyle = '#2f7a5c'; g.fillRect(r.x + x, y(h1), w, h1); g.fillStyle = '#1c5240'; g.fillRect(r.x + x, y(h2), w, h2);
       g.globalAlpha = 1; g.fillStyle = '#d8ffb0'; g.fillRect(r.x + x, up ? r.y + r.h - h1 : r.y + h1 - u, w, u);
     }
     for (let k = 0; k < 10; k++) { const y = r.h - (a * (0.7 + k % 3 * 0.4) + k * 83) % r.h, z = u * (1 + k % 2); g.globalAlpha = 0.7 * on; g.fillStyle = '#d8ffb0'; g.fillRect(r.x + ((k * 41) % 97) / 97 * r.w, r.y + y, z, z); }
+    g.globalAlpha = 1;
+  },
+  // A huge gray foot: its shadow gathers, it slams down through the board, the ground flashes blue, and it lifts again.
+  stomp(v, b, r, i) {
+    const { g, s } = v, hit = v.stomped[i], fall = 16, u = Math.max(2, Math.round(s / 9)), wide = Math.round(s * 3.4 / u) * u, x = r.x + (r.w - wide) / 2 + (b.stomps ? -1 : 1) * s * 0.9;
+    const down = hit > 24 ? 1 : hit ? ease(hit / 24) : b.stompWait < fall ? (1 - b.stompWait / fall) ** 2 : 0, dark = !hit && b.stompWait < 60 ? 1 - b.stompWait / 60 : 0;
+    if (dark) { g.globalAlpha = 0.45 * dark; g.fillStyle = '#0b1424'; const w = wide * (1.5 - dark * 0.5); g.fillRect(x + wide / 2 - w / 2, r.y + r.h - s * 0.5, w, s * 0.5); g.globalAlpha = 0.16 * dark; g.fillRect(x, r.y, wide, r.h); }
+    if (hit > 20) { // the blow runs out along the floor and up the sides
+      const p = (40 - hit) / 20; g.globalAlpha = 0.75 * (1 - p); g.fillStyle = '#8fc8ff'; const h = s * (1.6 - p); g.fillRect(r.x, r.y + r.h - h, r.w, h); g.fillStyle = '#ffffff'; for (const d of [-1, 1]) for (let k = 0; k < 3; k++) g.fillRect(x + wide / 2 + d * (wide / 2 + p * r.w * 0.6 - k * u * 3) - u, r.y + r.h - s * (0.4 + p * 1.8) + k * u * 4, u * 2, s * (0.5 + p)); }
+    if (down && !(v.calm && !hit)) {
+      const foot = r.y + r.h * down, top = Math.min(r.y, foot - r.h), px = (a, c, w, h, f) => { g.fillStyle = f; g.fillRect(x + a * u, foot - c * u, w * u, h * u); }, n = wide / u, leg = (foot - top) / u;
+      g.globalAlpha = hit && hit <= 24 ? 0.55 + 0.4 * down : 0.95;
+      px(2, leg, n - 4, leg, '#1e1728'); px(3, leg, n - 6, leg, '#8a9bb8'); px(3, leg, 3, leg, '#b4c3da'); px(n - 7, leg, 4, leg, '#66769a'); // the leg
+      for (let c = 14; c < leg; c += 9) { px(6, c, n - 14, 1, '#66769a'); px(9, c - 3, n - 20, 1, '#7787a6'); } // wrinkles
+      px(0, 9, n, 9, '#1e1728'); px(1, 8, n - 2, 7, '#8a9bb8'); px(1, 8, n - 2, 1, '#b4c3da'); px(1, 2, n - 2, 1, '#66769a');
+      const nail = (n - 4) / 4; for (let k = 0; k < 4; k++) { px(2.5 + k * nail, 7, nail - 1, 6, '#1e1728'); px(3.5 + k * nail, 6, nail - 3, 5, '#fff6dc'); }
+    }
     g.globalAlpha = 1;
   },
   // Red closes in from the edges and shudders.
@@ -102,42 +119,28 @@ const LEFT = { nap: ['nap', C.NAP_TICKS], roll: ['roll', C.ROLL_TICKS], chameleo
 export function acting(v, b, i) {
   const out = Object.entries(LEFT).filter(([, [k]]) => b[k] > 0).map(([name, [k, total]]) => [name, b[k], total]);
   if (v.gale[i] > 0) out.push(['flap', v.gale[i], C.FLAP_TICKS]);
+  if (b.stomps > 0 || v.stomped[i] > 0) out.push(['stomp', b.stomps ? b.stompWait : 0, C.STOMP_GAP]);
   return out;
 }
-// under: below the selector. The lids go over everything.
+// over: only the lids, which go over everything.
 export function drawAbilities(v, b, i, r, over) {
   for (const [name, left, total] of acting(v, b, i)) if ((name === 'nap') === over) DRAW[name](v, b, r, i, total - left);
 }
 
-// Snaps turns the whole board over once as he grabs it.
-export function deathRoll(v, b, r) {
-  const t = C.ROLL_TICKS - b.roll; if (!b.roll || v.calm) return;
-  const { g, s } = v, turn = t < 44 ? ease(t / 44) * Math.PI * 2 : Math.sin((t - 44) * 0.07) * 0.02, z = 1 - 0.3 * Math.sin(Math.min(1, t / 44) * Math.PI);
-  g.translate(r.x + r.w / 2, r.y + r.h / 2); g.rotate(turn); g.scale(z, z); g.translate(-r.x - r.w / 2, -r.y - r.h / 2);
+// Snaps flips the whole board head over heels, holds it upside down, and flips it back. The angle now, from 0 to a full turn.
+export function rollAngle(b, calm) {
+  const t = C.ROLL_TICKS - b.roll, back = t - C.ROLL_FLIP - C.ROLL_REST; if (!b.roll) return 0;
+  if (calm) return t > C.ROLL_FLIP / 2 && back < C.ROLL_FLIP / 2 ? Math.PI : 0; // over and back without the motion
+  return Math.PI * (ease(t / C.ROLL_FLIP) + ease(back / C.ROLL_FLIP));
 }
 
-// Marks on the selector itself. x, y, w, h: its box.
-export function onCursor(v, b, x, y, w, h) {
-  const { g, s } = v, u = Math.max(2, Math.round(s / 8)), hop = v.calm ? 0 : Math.floor(v.age / 7) % 2 * u;
-  const arrow = (ax, ay, dir) => { for (const [c, o] of [['#1e1728', u], ['#e2ff7a', 0]]) { g.fillStyle = c; for (let k = 0; k < 4; k++) g.fillRect(ax + dir * k * u - (dir < 0 ? u : 0) - o, ay - (4 - k) * u - o, u + o * 2, (4 - k) * 2 * u + o * 2); } };
-  if (b.roll > 0) { arrow(x - s * 0.62 - hop, y + h / 2, 1); arrow(x + w + s * 0.62 + hop, y + h / 2, -1); } // pointing inward: left is right
-  if (b.roar > 0) for (let k = 0; k < 4; k++) { // sweat
-    const p = v.calm ? 0.4 : ((v.age * 0.045 + k * 0.25) % 1), side = k % 2 ? 1 : -1, sx = x + w / 2 + side * (w / 2 + s * p * 0.9), sy = y - s * 0.1 - Math.sin(p * Math.PI) * s * 0.7 + (k > 1 ? s * 0.4 : 0);
-    g.globalAlpha = 1 - p * 0.6; g.fillStyle = '#1e1728'; g.fillRect(sx - u * 1.5, sy - u * 2, u * 3, u * 4); g.fillStyle = '#8fe4ff'; g.fillRect(sx - u * 0.75, sy - u * 1.25, u * 1.5, u * 2.5); g.globalAlpha = 1;
-  }
-}
-
-// Zuzu hangs over a power-up slot she has got at; Boomer's shows how many uses are left.
+// Zuzu hangs over a power-up slot she has got at.
 export function onSlot(v, b, i, x, y, z) {
   const g = v.g, u = Math.max(1, Math.round(z / 16));
   if (b.tricked) {
     const on = v.calm || Math.floor(v.age / 9) % 2, d = z / 2 + u * 2, bob = v.calm ? 0 : Math.floor(v.age / 12) % 2 * u;
     for (let k = 0; k < 8; k++) { g.fillStyle = (k + on) % 2 ? '#ffe14a' : '#d8481f'; const p = k * d / 2 - d; g.fillRect(x + (k < 4 ? p : -d), y + (k < 4 ? -d : p - d * 2), k < 4 ? d / 2 + 0.5 : u * 2, k < 4 ? u * 2 : d / 2 + 0.5); g.fillRect(x + (k < 4 ? p : d - u * 2), y + (k < 4 ? d - u * 2 : p - d * 2), k < 4 ? d / 2 + 0.5 : u * 2, k < 4 ? u * 2 : d / 2 + 0.5); }
     drawCharacter(g, v.stage.chars[1 - (i ^ v.side)], 'happy', x, y - z * 0.12 - bob, z * 0.95, { dpr: v.dpr, flip: !(i ^ v.side) });
-  }
-  if (b.recall > 0) {
-    const q = v.calm ? 0 : Math.sin(v.age * 0.15) * u * 0.6, d = z / 2 + u * 2 + q; g.strokeStyle = '#8fc8ff'; g.lineWidth = u * 1.5; g.strokeRect(x - d, y - d, d * 2, d * 2);
-    v.label(`x${b.recall}`, x + z * 0.3, y + z * 0.36, z * 0.46, '#ffe14a');
   }
 }
 
@@ -149,8 +152,8 @@ export function drawStrike(v, f, from, to) {
   const [x, y] = at(e), z = s * (2.2 + 1.8 * e); drawCharacter(g, v.stage.chars[f.board ^ v.side], 'happy', x, y + z / 2, z, { dpr: v.dpr, flip: !!(f.board ^ v.side) });
 }
 
-// How close the ability is: a segmented bar in the character's colors that heats up as it fills. On wide screens it is
-// their pedestal, with the name on it; on narrow ones it runs along the top of the frame.
+// How close the ability is: a segmented bar in the character's colors that heats up as it fills. named: what
+// to say once it is full.
 export function meter(v, b, id, x, y, w, h, named) {
   const { g, dpr } = v, i = v.boards.indexOf(b), look = ABILITIES[b.ability], [lite, dark] = who(id).theme.frame, u = Math.max(2, Math.round(h / 8)), snap = (n) => Math.round(n * dpr) / dpr, box = (X, Y, W, H, c) => { g.fillStyle = c; g.fillRect(snap(X), snap(Y), snap(W), snap(H)); };
   const fired = v.fired[i], ready = b.ready && !fired, full = fired > 40 || ready ? 1 : v.filled[i], hot = full > 0.75, blink = !v.calm && v.age % 8 < 4, jolt = v.calm ? 0 : Math.sin(v.jolt[i] * 1.9) * v.jolt[i] * 0.18, n = Math.max(6, Math.round(w / (h * 0.62)));
@@ -168,7 +171,7 @@ export function meter(v, b, id, x, y, w, h, named) {
     box(X, iy, W * f, ih, white ? '#ffffff' : lite); box(X, iy + ih * 0.68, W * f, ih * 0.32, white ? '#fff6dc' : dark); box(X, iy, W * f, Math.max(1, ih * 0.16), glint || white ? '#ffffff' : '#ffffff90'); if (glint) box(X, iy, W * f, ih, '#ffffff70');
   }
   if (fired && !v.calm) { const q = 1 - fired / 60, d = q * h * 1.6; g.globalAlpha = 1 - q; g.strokeStyle = '#ffffff'; g.lineWidth = u * 1.5; g.strokeRect(x - d, y - d, w + d * 2, h + d * 2); g.globalAlpha = 1; }
-  if (named) v.label(ready ? `${look.name} ready!` : look.name, x + w / 2, y + h / 2 + 0.5, (fired && !v.calm ? 19 : ready ? 17 : 14) * v.k, fired || ready ? '#ffe14a' : hot && blink ? '#ffe14a' : '#fff6dc', 'center', INK);
+  if (named) v.label(ready ? `${look.name}: ${named}` : look.name, x + w / 2, y + h / 2 + 0.5, Math.min((fired && !v.calm ? 17 : ready ? 16 : 14) * v.k, w / (look.name.length + (ready ? 8 : 0)) * 1.75), fired || ready ? '#ffe14a' : hot && blink ? '#ffe14a' : '#fff6dc', 'center', INK);
 }
 const INK = '#1e1728';
 // Sparks from a match on their way to the bar.

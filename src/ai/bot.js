@@ -1,20 +1,20 @@
-import { COLS, ROWS, BTN, MATCH_MIN, POWERS, POWER_BASE, comboPoints, comboPush, chainPush, CHAIN_POINTS } from '../core/config.js';
+import { COLS, ROWS, BTN, UP, DOWN, LEFT, RIGHT, drag, MATCH_MIN, POWERS, POWER_BASE, comboPoints, comboPush, chainPush, CHAIN_POINTS } from '../core/config.js';
 import { IDLE } from '../core/board.js';
 import { Rng } from '../core/rng.js';
 
-// The CPU plays through the same button bitmask as a human and sees only its own board.
+// The CPU plays through the same input as a human and sees only its own board. Its finger takes time to get around.
 // Skill is a number so the campaign can climb smoothly between the three difficulties.
-//   moveEvery: ticks per cursor step.  think: pause after each swap.  miss: chance to hesitate.
+//   moveEvery: ticks for its finger to cross one tile.  think: pause after each swap.  miss: chance to hesitate.
 //   best: chance to take the best match, not a random one.  deep: chance to look two swaps ahead.
 //   raiseBelow: raises its stack when shorter than this.
 //   patience: below this height it passes on plain matches of three and waits for something bigger.
 // The CPU waits while its blocks clear. Letting it move then made it weaker: it broke its own chains.
 export const DIFFICULTY = { easy: 0, medium: 0.5, hard: 1 };
 const SKILL = [
-  { at: -0.5, moveEvery: 30, think: 190, miss: 0.5, best: 0, deep: 0, raiseBelow: 0, patience: 0 },
-  { at: 0, moveEvery: 21, think: 120, miss: 0.35, best: 0, deep: 0, raiseBelow: 0, patience: 0 },
-  { at: 0.5, moveEvery: 18, think: 108, miss: 0.27, best: 0.42, deep: 0, raiseBelow: 0, patience: 0 },
-  { at: 1, moveEvery: 11, think: 54, miss: 0.05, best: 1, deep: 0.2, raiseBelow: 0, patience: 0 },
+  { at: -0.5, moveEvery: 20, think: 125, miss: 0.38, best: 0.05, deep: 0, raiseBelow: 0, patience: 0 },
+  { at: 0, moveEvery: 13, think: 76, miss: 0.24, best: 0.2, deep: 0, raiseBelow: 0, patience: 0 },
+  { at: 0.5, moveEvery: 7, think: 48, miss: 0.12, best: 0.7, deep: 0.08, raiseBelow: 0, patience: 0 },
+  { at: 1, moveEvery: 4, think: 26, miss: 0.04, best: 1, deep: 0.4, raiseBelow: 0, patience: 0 },
   { at: 1.4, moveEvery: 2, think: 2, miss: 0, best: 1, deep: 1, raiseBelow: 0, patience: 0 },
 ];
 export function skillConfig(skill) {
@@ -27,6 +27,7 @@ export function skillConfig(skill) {
   };
 }
 
+const ROLLED = 0.85; // how often it loses its place while Snaps flips its board, however good it is
 const EMPTY = -1, GARBAGE = -2, BUSY = -3, VINE = -4; // BUSY: mid-animation, cannot be moved
 const at = (x, y) => y * COLS + x;
 
@@ -39,6 +40,7 @@ export class Bot {
     this.rng = new Rng(seed ^ 0x2545f491);
     this.wait = 40;
     this.plan = null;
+    this.finger = { x: COLS >> 1, y: 3 }; // where it last touched
     this.tapped = false;
     this.holding = 0; // ticks a power-up has been held
     this.armed = 0; // ticks its special has been ready
@@ -46,7 +48,8 @@ export class Bot {
 
   // Returns the buttons held this tick.
   update(board) {
-    if (board.frozen || board.nap) return 0;
+    if (board.frozen || board.nap || board.freeze) return 0;
+    if (board.roar && board.tick % 3) return 0; // rattled: everything takes it three times as long
     this.holding = board.held === null ? 0 : this.holding + 1;
     this.armed = board.ready ? this.armed + 1 : 0;
     if (this.tapped) { this.tapped = false; return 0; } // release between taps
@@ -58,17 +61,20 @@ export class Bot {
       const g = snapshot(board);
       const top = height(g);
       if (top < this.cfg.raiseBelow && !board.stop && !board.incoming.length) return BTN.RAISE;
-      if (this.rng.int(1000) < (board.gray ? 0.55 + this.cfg.miss * 0.45 : this.cfg.miss) * 1000) { this.wait = this.cfg.think; return 0; }
-      const move = this.choose(g, board.cursor, top, board.held === null);
+      if (this.rng.int(1000) < (board.roll ? ROLLED : board.gray ? 0.55 + this.cfg.miss * 0.45 : this.cfg.miss) * 1000) { this.wait = this.cfg.think; return 0; }
+      const move = this.choose(g, this.finger, top, board.held === null);
       if (move === 'raise') return board.stop ? 0 : BTN.RAISE;
       if (!move) { this.wait = 10; return 0; }
-      this.plan = { ...move, risen: board.rowsRisen, ttl: 40 };
+      this.plan = { ...move, risen: board.rowsRisen };
+      this.wait = (Math.abs(move.x - this.finger.x) + Math.abs(move.y - this.finger.y)) * this.cfg.moveEvery;
+      return 0;
     }
+    if (board.locked) return 0;
     return this.follow(board);
   }
 
-  // Used after a pause that shrinks with skill. Never Forget waits a while for a power-up worth repeating.
-  wantsSpecial(board) { return this.armed > 40 + this.cfg.think * 2 && (board.ability !== 'forget' || board.held !== null || this.armed > 900); }
+  // Used after a pause that shrinks with skill.
+  wantsSpecial(board) { return this.armed > 40 + this.cfg.think * 2; }
 
   // Bombs are saved for trouble; the rest are thrown after a pause that shrinks with skill.
   wantsPower(board) {
@@ -77,22 +83,14 @@ export class Bot {
     return this.holding > 60 + this.cfg.think * 6;
   }
 
+  // Its finger has arrived: drag the tile.
   follow(board) {
-    const p = this.plan, cur = board.cursor;
-    const y = p.y + board.rowsRisen - p.risen; // the target rides up with the stack
-    let bit;
-    if (cur.vertical !== p.v) bit = BTN.ROTATE;
-    else if (cur.x < p.x) bit = BTN.RIGHT;
-    else if (cur.x > p.x) bit = BTN.LEFT;
-    else if (cur.y < y) bit = BTN.UP;
-    else if (cur.y > y) bit = BTN.DOWN;
-    else { bit = BTN.SWAP; this.plan = null; }
-    if (this.plan && --p.ttl <= 0) this.plan = null;
-    // Reversed controls: even a good CPU only remembers half the time.
-    if (board.roll && this.rng.int(1000) >= 480 + this.cfg.miss * 550) bit = { [BTN.LEFT]: BTN.RIGHT, [BTN.RIGHT]: BTN.LEFT, [BTN.UP]: BTN.DOWN, [BTN.DOWN]: BTN.UP }[bit] || bit;
-    this.tapped = true;
-    this.wait = this.plan ? this.cfg.moveEvery - 2 : this.cfg.think;
-    return bit;
+    const p = this.plan, y = p.y + board.rowsRisen - p.risen; // the target rides up with the stack
+    this.plan = null; this.finger = { x: p.x, y }; this.wait = this.cfg.think;
+    if (y < 0 || y >= ROWS) return 0; // off the top, or planned in an earlier match
+    const lone = !board.grid[y][p.x]; // a gap on this side: pull the other tile over
+    const [x, dir] = p.v ? [p.x, UP] : lone ? [p.x + 1, LEFT] : [p.x, RIGHT];
+    return drag(board, x, y, dir);
   }
 
   choose(g, cur, top, wantsPower) {

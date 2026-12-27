@@ -8,6 +8,7 @@ import { actor, rnd } from './stage.js';
 import { drawBlock, Sprites } from './blocks.js';
 import { sprite } from './characters.js';
 import { HEAD } from './pixels.js';
+import { uiScale } from './render.js';
 
 const { PROPS, LANDING } = ART[ACTIVE], INK = '#1e1728', FALL = 0.42, Z = 2; // Z: art pixels to a character's pixel
 const ease = (p) => 1 - (1 - Math.max(0, Math.min(1, p))) ** 3;
@@ -54,7 +55,8 @@ export class Cutscene {
   }
   draw(now) {
     if (!this.now) return;
-    const { stage, now: scene, line } = this, { calm } = stage.view, k = stage.grid(), { P, a, b, l } = k, t = (now - this.opened) / 1000, floor = b - 90, mid = Math.round(a / 2), since = (at) => (at === null ? -1 : (now - at) / 1000);
+    const { stage, now: scene, line } = this, { calm } = stage.view, k = stage.grid(210), { P, a, b, l } = k, t = (now - this.opened) / 1000, floor = b - Math.max(90, Math.round(200 * uiScale() / P)), // clear of the words
+      mid = Math.round(a / 2), since = (at) => (at === null ? -1 : (now - at) / 1000);
     if (now > this.at + this.rest && !this.typed) { const was = this.count; this.count += Math.min(3, (now - Math.max(this.last, this.at + this.rest)) * 0.055); if (Math.floor(was / 4) !== Math.floor(this.count / 4) && line.who) this.audio.power('talk'); this.write(); } this.last = now;
     // The stone: falls, lands, and everything jumps.
     const fall = since(this.fell); if (fall >= FALL && this.hit === null) { this.hit = this.shake = now; this.audio.play('thud', { size: 14 }); this.audio.play('slam'); this.audio.play('crack', {}); }

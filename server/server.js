@@ -10,7 +10,7 @@ import { FileStore } from './file-store.js';
 // Limits for a server on the open internet. A match sends about 60 messages a second each way.
 const LIMIT = { players: 500, perAddress: 16, messagesPerSecond: 240 };
 
-const PAGE = fileURLToPath(new URL('../dist/stack-attack.html', import.meta.url));
+const PAGE = fileURLToPath(new URL('../dist/jungle-drop-mayhem.html', import.meta.url));
 
 export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, limit = LIMIT } = {}) {
   const hub = new Hub(ratingsFile ? new FileStore(ratingsFile) : undefined);
@@ -58,5 +58,5 @@ export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, lim
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const s = await startServer({ port: +(process.env.PORT || 8080), ratingsFile: process.env.RATINGS || 'ratings.json' });
-  console.log(`Stack Clash server: http://localhost:${s.port}`);
+  console.log(`Jungle Drop Mayhem server: http://localhost:${s.port}`);
 }

@@ -20,7 +20,6 @@ export class Board {
     this.extra = 0; this.bonded = 0; this.waited = 0; this.eaten = 0; // attack points from bonded matches, how many so far, ticks since raising, stone broken
     this.lives = 0; // Blitz: overflows left, each of which clears the board. 0 is an ordinary match
     this.petrify = 0; this.petrifyAt = 0; // the boss on Hard: Petrify tiles left to appear, and when the next one may
-    this.boost = 0; // extra attack points per combo or chain, for campaign rivals
     this.rng = new Rng(seed);
     this.garbageRng = new Rng(seed ^ 0x5bd1e995);
     this.powerRng = new Rng(seed ^ 0x3c6ef372);
@@ -36,9 +35,10 @@ export class Board {
     this.cast = null; // set for one tick when it fires at the rival
     this.struck = null; // the rival's, on its way: { name, at }
     this.nap = 0; this.roll = 0; this.shift = 0; this.roar = 0; // ticks left of each
+    this.steady = 0; // under ROAR: ticks until the next swap
     this.tricked = false; // the next power-up used here works for the rival instead
     this.fooled = null; // set for one tick when it does
-    this.recall = 0; // uses left in the next power-up, 0 for the ordinary one
+    this.stomps = 0; this.stompWait = 0; // still to come, and ticks until the next
     this.push = 0; // rows earned by the chain in progress
     this.pushOut = 0; // set for one tick when a shove is sent
     this.shoves = []; // shoves on their way: { rows, at }
@@ -48,7 +48,6 @@ export class Board {
     this.grid = Array.from({ length: H }, () => Array(COLS).fill(null));
     this.pieces = [];
     this.incoming = []; // { w, h, at }
-    this.cursor = { x: 3, y: 3, vertical: false };
     this.tick = 0;
     this.riseAcc = 0;
     this.rowsRisen = 0;
@@ -63,7 +62,6 @@ export class Board {
     this.T = C.TIMINGS[C.RULES.timing];
     this.dead = false;
     this.prevBits = 0;
-    this.repeat = 0;
     this.nextId = 1;
     this.stats = { score: 0, cleared: 0, bestChain: 0, bestCombo: 0, sent: 0, used: 0, peril: false };
     this.events = []; // what happened this tick, for renderers and logs only
@@ -125,7 +123,7 @@ export class Board {
   }
 
   get level() {
-    return Math.min(C.RISE_PERIODS.length - 1, this.baseLevel + (this.lives ? 0 : Math.floor(this.tick / C.LEVEL_TICKS)));
+    return Math.min(this.lives ? C.RISE_PERIODS.length - 1 : C.TOP_LEVEL, this.baseLevel + (this.lives ? 0 : Math.floor(this.tick / C.LEVEL_TICKS)));
   }
 
   receive(w, h) {
@@ -156,74 +154,63 @@ export class Board {
     this.danger = this.grid.slice(ROWS - C.DANGER_ROWS).some((r) => r.some((k) => k && k.s === IDLE));
     this.rise(!!(bits & BTN.RAISE) && !this.nap);
     this.dropIncoming();
-    this.checkTopOut();
     return attack;
   }
 
-  // Countdown: only the selector responds.
-  stepFrozen(bits) {
-    this.events = [];
-    this.frozen = true;
-    this.input(bits & C.BTN_MASK & ~BTN.SWAP & ~BTN.POWER & ~BTN.SPECIAL);
-  }
+  // Countdown: nothing responds yet.
+  stepFrozen() { this.events = []; this.frozen = true; }
 
   // ---- input -------------------------------------------------------------
   input(bits) {
-    if (this.nap > 0) { this.nap--; this.prevBits = bits; this.repeat = 0; if (!this.nap) this.events.push({ type: 'wake' }); return; }
-    if (this.roll > 0) { this.roll--; bits = flip(bits); }
-    const pressed = bits & ~this.prevBits;
-    const DIRS = BTN.LEFT | BTN.RIGHT | BTN.UP | BTN.DOWN;
-    let move = pressed & DIRS;
-    if ((bits & DIRS) && (bits & DIRS) === (this.prevBits & DIRS)) {
-      if (++this.repeat >= C.DAS_DELAY) { move = bits & DIRS; this.repeat -= C.DAS_REPEAT; }
-    } else this.repeat = 0;
-    this.prevBits = bits;
-
-    const cur = this.cursor;
-    const { x: ox, y: oy } = cur, stuck = this.freeze > 0 || this.roar > 0;
-    if (this.freeze > 0) this.freeze--;
-    if (this.roar > 0) this.roar--;
-    if (stuck) move = 0;
-    if (pressed & BTN.ROTATE && !stuck) { cur.vertical = !cur.vertical; this.events.push({ type: 'rotate' }); }
-    if (move & BTN.LEFT) cur.x--;
-    if (move & BTN.RIGHT) cur.x++;
-    if (move & BTN.DOWN) cur.y--;
-    if (move & BTN.UP) cur.y++;
-    this.clampCursor();
-    if (move && (cur.x !== ox || cur.y !== oy)) this.events.push({ type: 'move' });
-    if (pressed & BTN.SWAP) this.swap();
+    const pressed = bits & ~this.prevBits; this.prevBits = bits;
+    if (this.nap > 0) { if (--this.nap === 0) this.events.push({ type: 'wake' }); return; }
+    const locked = this.locked;
+    for (const k of ['roll', 'freeze', 'roar', 'steady']) if (this[k] > 0) this[k]--;
+    if (bits & BTN.SWAP) { // each one is a swap of its own, so there is nothing to let go of first
+      const { x, y, dir } = C.dragged(this, bits);
+      if (locked) this.events.push({ type: 'slip', x, y });
+      else if (this.swap(x, y, dir) && this.roar > 0) this.steady = C.ROAR_GAP;
+    }
     if (pressed & BTN.POWER) this.usePower();
     if (pressed & BTN.SPECIAL) this.useAbility();
   }
 
-  clampCursor() {
-    const cur = this.cursor;
-    cur.x = Math.max(0, Math.min(COLS - (cur.vertical ? 1 : 2), cur.x));
-    cur.y = Math.max(0, Math.min(ROWS - (cur.vertical ? 2 : 1), cur.y));
+  // No swap can happen this instant.
+  get locked() { return this.nap > 0 || this.freeze > 0 || (this.roar > 0 && this.steady > 0); }
+
+  // The two cells a drag from (x, y) would trade, lower or left one first, or null if it leaves the board.
+  pair(x, y, dir) {
+    const x2 = x + (dir === C.RIGHT) - (dir === C.LEFT), y2 = y + (dir === C.UP) - (dir === C.DOWN);
+    if (Math.min(x, x2, y, y2) < 0 || Math.max(x, x2) >= COLS || Math.max(y, y2) >= ROWS) return null;
+    return { x: Math.min(x, x2), y: Math.min(y, y2), x2: Math.max(x, x2), y2: Math.max(y, y2), vertical: dir >= C.UP };
+  }
+  // Whether dragging from (x, y) would do anything right now. Tiles in vines, goo or rock count: they answer the try.
+  canSwap(x, y, dir) {
+    const p = this.pair(x, y, dir); if (!p) return false;
+    const a = this.grid[p.y][p.x], b = this.grid[p.y2][p.x2], free = (k) => !k || (!k.g && k.s === IDLE);
+    return !!(a?.v || b?.v) || (free(a) && free(b) && !!(p.vertical ? a && b : a || b)); // a block lifted into empty space would only fall back
   }
 
-  swap() {
-    const { x, y, vertical } = this.cursor;
-    const x2 = vertical ? x : x + 1, y2 = vertical ? y + 1 : y;
-    const a = this.grid[y][x], b = this.grid[y2][x2];
-    if (a?.v || b?.v) { this.events.push({ type: 'stuck', y: a?.v ? y : y2 }); return; }
-    const free = (k) => !k || (!k.g && k.s === IDLE);
-    if (!free(a) || !free(b) || (!a && !b)) return;
+  // Trade a tile with its neighbor. Returns whether anything came of it.
+  swap(x0, y0, dir) {
+    if (!this.canSwap(x0, y0, dir)) return false;
+    const { x, y, x2, y2 } = this.pair(x0, y0, dir), a = this.grid[y][x], b = this.grid[y2][x2];
+    if (a?.v || b?.v) { this.events.push({ type: 'stuck', y: a?.v ? y : y2 }); return false; }
     if (a?.goo || b?.goo) { // stuck in goo: the first try only pulls them free
       for (const [k, cx, cy] of [[a, x, y], [b, x2, y2]]) if (k?.goo) { k.goo = false; this.events.push({ type: 'unstick', x: cx, y: cy }); }
-      return;
+      return true;
     }
     if (a?.rock || b?.rock) { // petrified: the first try only cracks the stone off
       for (const [k, cx, cy] of [[a, x, y], [b, x2, y2]]) if (k?.rock) { k.rock = false; this.events.push({ type: 'chip', x: cx, y: cy }); }
-      return;
+      return true;
     }
-    if (vertical && (!a || !b)) return; // a block lifted into empty space would only fall back
     const dx = x2 - x, dy = y2 - y;
     this.grid[y][x] = b;
     this.grid[y2][x2] = a;
     if (a) { a.s = SWAP; a.t = C.SWAP_TICKS; a.dx = dx; a.dy = dy; }
     if (b) { b.s = SWAP; b.t = C.SWAP_TICKS; b.dx = -dx; b.dy = -dy; }
     this.events.push({ type: 'swap' });
+    return true;
   }
 
   // ---- power-ups ---------------------------------------------------------
@@ -235,8 +222,6 @@ export class Board {
     else if (name === 'pinball') { if (!this.dropBall()) return; } // one at a time
     else { this.launch = kind; this.events.push({ type: 'launch', kind }); }
     this.stats.used++;
-    if (this.recall > 0 && --this.recall > 0) { this.events.push({ type: 'recall', left: this.recall }); return; }
-    this.rested();
     if (this.mods.encore && this.powerRng.int(100) < this.mods.encore) { this.events.push({ type: 'perk', id: 'encore' }); return; }
     this.held = null; this.feed();
   }
@@ -247,37 +232,36 @@ export class Board {
   }
 
   // ---- character abilities ------------------------------------------------
-  get ready() { return !!this.ability && this.charge >= C.ABILITY_COST[this.ability] && !this.resting; }
-  // Just used, or Never Forget still has uses left: it cannot be topped up to keep one power-up all game.
-  get resting() { return this.rest > 0 || this.recall > 0; }
+  get ready() { return !!this.ability && this.charge >= C.ABILITY_COST[this.ability] && !this.rest; }
   gain(n) { // one point short of full is as far as it gets while resting
     if (!this.ability || this.ready) return;
-    this.charge = Math.min(C.ABILITY_COST[this.ability] - (this.resting ? 1 : 0), this.charge + n);
+    this.charge = Math.min(C.ABILITY_COST[this.ability] - (this.rest ? 1 : 0), this.charge + n);
     if (this.ready) this.events.push({ type: 'ready', name: this.ability });
   }
-  rested() { if (this.ability && !this.resting && this.charge === C.ABILITY_COST[this.ability] - 1) this.gain(1); }
   charging() {
-    if (this.rest > 0 && --this.rest === 0) this.rested();
+    if (this.rest > 0 && --this.rest === 0 && this.charge === C.ABILITY_COST[this.ability] - 1) this.gain(1);
     if (this.tick % C.ABILITY_DRIP_TICKS === 0) this.gain(1);
   }
   useAbility() {
     if (!this.ready) return;
     this.charge = 0; this.rest = C.ABILITY_REST_TICKS;
-    if (this.ability === 'forget') this.recall = C.FORGET_USES; else this.cast = this.ability;
+    this.cast = this.ability;
     this.events.push({ type: 'ability', name: this.ability });
   }
   strikeWith(name) { this.struck = { name, at: this.tick + C.ABILITY_FLIGHT_TICKS }; }
   takeAbility() {
     if (this.shift > 0) { if (this.shift % C.SHIFT_EVERY === 0) { this.shuffle(); this.events.push({ type: 'shift' }); } this.shift--; }
+    if (this.stomps > 0 && !this.pushing && --this.stompWait <= 0) { this.stomps--; this.pushing = 1; this.stompWait = C.STOMP_GAP; this.events.push({ type: 'stomp', left: this.stomps }); }
     if (!this.struck || this.tick < this.struck.at) return;
     const { name } = this.struck; this.struck = null;
     if (name === 'nap') { this.nap = C.NAP_TICKS; this.raising = false; }
     if (name === 'sticky') this.splat();
+    if (name === 'stomp') { this.stomps = C.STOMPS; this.stompWait = C.STOMP_WINDUP; }
     if (name === 'tricky') this.tricked = true;
     if (name === 'flap') this.scramble(C.FLAP_TICKS, true);
     if (name === 'chameleon') this.shift = C.SHIFT_TICKS;
     if (name === 'roll') this.roll = C.ROLL_TICKS;
-    if (name === 'roar') this.roar = C.ROAR_TICKS;
+    if (name === 'roar') { this.roar = C.ROAR_TICKS; this.steady = C.ROAR_GAP; }
     this.events.push({ type: 'struck', name });
   }
   splat() {
@@ -618,7 +602,7 @@ export class Board {
   // Attack points for the chain that just ended, perks included.
   power() {
     const { heavy, stand, patience, double } = this.mods;
-    let n = this.points && this.points + this.boost + heavy + (this.danger ? stand : 0);
+    let n = this.points && this.points + heavy + (this.danger ? stand : 0);
     if (patience && this.chain > 1) {
       const saved = Math.min(C.PATIENCE_MAX, Math.floor(this.waited / patience)); this.waited = 0;
       if (saved) { n += saved; this.events.push({ type: 'perk', id: 'patience', n: saved }); }
@@ -662,8 +646,6 @@ export class Board {
     for (const p of this.pieces) p.y++;
     this.rowsRisen++;
     if (this.ball) this.ball.y += C.BALL_UNIT;
-    this.cursor.y++;
-    this.clampCursor();
     this.nextRow = this.makeRow();
   }
 
@@ -678,27 +660,21 @@ export class Board {
     };
     for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) this.grid[y][x] = p;
     this.pieces.push(p);
-    this.busy = true; // it gets one tick to start falling before the top-out check
-  }
-
-  // Anything that comes to rest above the visible board loses the match.
-  checkTopOut() {
-    if (this.busy || this.dead) return;
-    for (let y = ROWS; y < H; y++) if (this.grid[y].some(Boolean)) return this.die();
+    this.busy = true; // it gets one tick to start falling before anything counts as over the top
   }
 
   die() {
     if (this.lives > 1) return this.restart();
     this.lives = 0; this.dead = true; this.events.push({ type: 'dead' });
   }
-  // Blitz: a fresh board. Score, stats, speed and the power-up in hand stay.
+  // Blitz: a fresh board, free of whatever the rival had done to it. Score, stats, speed, the special's meter and the power-up in hand stay.
   restart() {
-    this.lives--;
+    this.lives--; const was = this.grid.map((row) => row.slice()), rise = this.riseAcc / C.RISE_UNITS; // the old stack, for show
     for (const row of this.grid) row.fill(null);
-    Object.assign(this, { pieces: [], incoming: [], shoves: [], hits: [], ball: null, pushing: 0, push: 0, topTimer: 0, riseAcc: 0, chain: 0, points: 0, extra: 0, freeze: 0, surge: 0, gray: 0, raising: false, danger: false, busy: false, stop: 60, cursor: { x: 3, y: 3, vertical: false } });
+    Object.assign(this, { pieces: [], incoming: [], shoves: [], hits: [], ball: null, pushing: 0, push: 0, topTimer: 0, riseAcc: 0, chain: 0, points: 0, extra: 0, freeze: 0, nap: 0, roll: 0, shift: 0, roar: 0, steady: 0, stomps: 0, struck: null, surge: 0, gray: 0, raising: false, danger: false, busy: false, stop: 60 });
     for (let y = 0; y < C.START_ROWS; y++) for (let x = 0; x < COLS; x++) this.grid[y][x] = this.block(this.pickColor(x, y));
     this.nextRow = this.makeRow();
-    this.events.push({ type: 'overflow', left: this.lives });
+    this.events.push({ type: 'overflow', left: this.lives, was, rise });
   }
 
   hash(h) {
@@ -708,22 +684,16 @@ export class Board {
       else if (k.g) { add(1000 + k.g); add(k.s * 16 + k.t); }
       else { add(k.c + k.s * 32 + k.t * 256 + k.ch * 65536); if (k.v) add(k.v); if (k.rock) add(7); if (k.goo) add(11); }
     }
-    for (const v of [this.cursor.x, this.cursor.y, this.cursor.vertical, this.riseAcc, this.topTimer,
-      this.stop, this.raising, this.chain, this.points, this.rng.s, this.garbageRng.s, this.incoming.length, this.dead, this.repeat,
+    for (const v of [this.riseAcc, this.topTimer,
+      this.stop, this.raising, this.chain, this.points, this.rng.s, this.garbageRng.s, this.incoming.length, this.dead,
       this.held ?? -1, this.freeze, this.surge, this.nextVine, this.push, this.pushing, this.shoves.length, this.hits.length, this.powerRng.s, this.powerIn, this.gray,
-      this.charge, this.rest, this.struck?.at ?? -1, this.nap, this.roll, this.shift, this.roar, this.tricked, this.recall]) add(v);
+      this.charge, this.rest, this.struck?.at ?? -1, this.nap, this.roll, this.shift, this.roar, this.steady, this.tricked, this.stomps, this.stompWait]) add(v);
     if (this.ball) for (const v of Object.values(this.ball)) add(v);
     return h;
   }
 }
 
-// Rolled over by Snaps: every direction is its opposite.
-function flip(bits) {
-  const { LEFT, RIGHT, UP, DOWN } = BTN, swap = (a, b) => (bits & a ? b : 0) | (bits & b ? a : 0);
-  return (bits & ~(LEFT | RIGHT | UP | DOWN)) | swap(LEFT, RIGHT) | swap(UP, DOWN);
-}
-
-// Turn points into one block, never larger than 8 wide by 2 high.
+// Turn points into one block, never wider than the board or taller than 2.
 export function shapeGarbage(points) {
   if (points <= 0) return null;
   if (points <= C.GARBAGE_MAX_W) return { w: Math.max(C.GARBAGE_MIN_W, points), h: 1 };

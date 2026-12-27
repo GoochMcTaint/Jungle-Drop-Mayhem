@@ -2,21 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Stack Clash</title>
-<meta name="claude:search" content="Stack Clash is a two-board puzzle battle game against a computer opponent. Pick one of eight jungle animals, each with its own stage and call, take a step-by-step tutorial, then climb the ranks in the story, an 8-round adventure with perks, a score-chasing Blitz, a CPU battle or an online lobby. Swap colored animal blocks (gorilla, bird, snake, frog) to line up three or more, build combos and chains, grab power-ups, and drop stone blocks on the other board until it overflows. Pixel-art jungle scenes and characters. Similar to classic falling-block and tile-swap versus puzzle games.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Jungle Drop Mayhem</title>
+<meta name="theme-color" content="#1a1238">
+<meta name="claude:search" content="Jungle Drop Mayhem is a puzzle battle game for phones and computers. Drag colored animal tiles (gorilla, bird, snake, frog) to line up three or more, build combos and chains, double tap to use power-ups, tap the bar for your character special, and hold the eye button to peek at your rival. Pick one of eight jungle animals, take a step-by-step tutorial, then play the story, an 8-round adventure with perks, a score-chasing Blitz, a CPU battle or an online lobby. Similar to classic tile-swap versus puzzle games.">
 <style>/*CSS*/</style>
 </head>
 <body>
 <div id="game">
-  <canvas id="view" aria-label="Stack Clash boards"></canvas>
+  <canvas id="view" aria-label="Jungle Drop Mayhem boards"></canvas>
   <div id="coach" hidden>
     <canvas id="coachFace" width="40" height="40" aria-hidden="true"></canvas>
     <div>
       <div id="coachTop"><b id="coachPart"></b><span id="coachCount"></span></div>
       <p id="coachSay"></p>
       <p id="coachDo"></p>
-      <div id="coachButtons"><button id="coachQuit" class="plain">Quit</button><button id="coachNext">Next</button></div>
+      <div id="coachButtons"><button id="coachQuit" class="plain">Hold to quit</button><button id="coachNext">Next</button></div>
     </div>
   </div>
   <div id="reveal" role="dialog" aria-modal="true" aria-labelledby="revealHead revealName" hidden>
@@ -24,16 +25,18 @@
     <div id="revealText"><strong id="revealName"></strong><span id="revealKind"></span><p id="revealHow"></p><small id="revealCount"></small></div>
     <span id="revealGo"></span>
   </div>
-  <div id="prompts" aria-hidden="true" hidden></div>
+  <div id="deck" hidden>
+    <button id="stop" aria-label="Pause"></button><button id="cast" aria-label="Use your special" hidden></button><button id="raise" aria-label="Hold to raise the stack"></button><button id="eye" aria-label="Hold to peek at your rival"></button>
+  </div>
   <canvas id="curtain" aria-hidden="true" hidden></canvas>
   <div id="panel">
     <section id="title" class="bare menu">
-      <h1 class="hidden">Stack Clash</h1>
+      <h1 class="hidden">Jungle Drop Mayhem</h1>
       <button id="start" class="big">Start game</button>
-      <button id="learn" class="big">Tutorial</button>
+      <button id="learn" class="big new">Tutorial</button>
       <button id="toOptions" class="big sun">Options</button>
-      <button id="exit" class="big plain">Exit game</button>
-      <button id="toProfile" class="plain" aria-label="Profile"><canvas id="mePic" class="portrait" width="40" height="40" aria-hidden="true"></canvas><span><b id="meName"></b><small id="meRank"></small></span><span class="badge" id="meBadge"></span><span id="meTop" aria-hidden="true"></span></button>
+      <button id="exit" class="big plain" hidden>Exit game</button>
+      <button id="toProfile" class="plain" aria-label="Profile"><canvas id="mePic" class="portrait" width="40" height="40" aria-hidden="true"></canvas><span><b id="meName"></b><small id="meRank"></small></span><span class="badge" id="meBadge"></span></button>
     </section>
 
     <section id="welcome" class="wide">
@@ -45,14 +48,13 @@
       <button id="ready">Let’s go</button>
     </section>
 
-    <section id="modes" class="bare menu tips">
-      <button id="story" class="big" data-tip="Beat the whole cast, one by one. Every character has an ending.">Story</button>
-      <button id="adventure" class="big" data-tip="8 random battles, one life. Pick a new perk after every win.">Adventure</button>
-      <button id="blitz" class="big" data-tip="Chase your highest score, against the clock or on 3 lives.">Blitz</button>
-      <button id="versus" class="big" data-tip="One battle, against the computer or another player.">Versus</button>
-      <button id="toPowers" class="big sun" data-tip="See what every power-up does.">Powers</button>
+    <section id="modes" class="bare menu">
+      <button id="story" class="big" data-tip="Pick a character and fight through to the end.">Story</button>
+      <button id="adventure" class="big" data-tip="One life. Choose perks to alter the run and fight to the end.">Adventure</button>
+      <button id="blitz" class="big" data-tip="Battle for a high score versus the clock or using lives.">Blitz</button>
+      <button id="versus" class="big" data-tip="Battle against a CPU or another player.">Versus</button>
+      <button id="toPowers" class="big sun">Powers</button>
       <button class="big plain" data-back>Back</button>
-      <p class="tip" role="status"></p>
     </section>
 
     <section id="powers">
@@ -63,6 +65,7 @@
         <div aria-live="polite"><h3 id="powerName"></h3><span id="powerTag"></span><p id="powerAbout"></p></div>
       </div>
       <p id="powerHow"></p>
+      <button class="plain" data-back>Back</button>
     </section>
 
     <section id="profile" class="wide">
@@ -76,20 +79,13 @@
         </div>
       </div>
       <div id="tabMe"><div id="myRank" class="rank"><span class="badge"></span><div><b></b><em></em><i><u></u></i><small></small></div></div>
-        <div id="myPics" class="pics" role="group" aria-label="Your picture"></div><p id="myBest"></p></div>
+        <div id="myPics" class="pics" role="group" aria-label="Your picture"></div><div id="myBest"></div></div>
       <div id="tabItems">
         <div id="slots" class="seg four" role="group" aria-label="Kind of item"></div>
         <div id="picker"><button id="prevItem" aria-label="Previous">◀</button><button id="thisItem"><canvas id="itemArt" width="38" height="38" aria-hidden="true"></canvas><b id="itemName"></b><small id="itemCount"></small></button><button id="nextItem" aria-label="Next">▶</button></div>
         <p id="itemHow" aria-live="polite"></p>
       </div>
       <button class="plain" data-back>Done</button>
-    </section>
-
-    <section id="join" class="wide">
-      <h2>Vs. Local Player</h2>
-      <p id="joinHow"></p>
-      <div id="joinSeats"><div><b>Player 1</b><canvas width="40" height="40" aria-hidden="true"></canvas><p></p><small></small></div><div><b>Player 2</b><canvas width="40" height="40" aria-hidden="true"></canvas><p></p><small></small></div></div>
-      <div class="row two"><button class="plain" data-back>Back</button><button id="joined">Choose characters</button></div>
     </section>
 
     <section id="pick">
@@ -105,7 +101,7 @@
     </section>
 
     <section id="ladder">
-      <div id="meet"><h2 id="ladderText"></h2><p id="rivalName"></p><p id="rivalTip">He can turn your blocks to stone. Try to move one to crack it free, then move it.</p><p id="rivalAbility" class="ability"></p></div>
+      <div id="meet"><h2 id="ladderText"></h2><p id="rivalName"></p><p id="rivalTip">He can turn your blocks to stone. Drag one to crack it free, then drag it again.</p><p id="rivalAbility" class="ability"></p></div>
       <div id="runPerks" class="perks"></div>
       <p id="runGoals"></p>
       <div id="run"><b id="runScore"></b><span id="runStars" class="stars"></span><span id="runBest"></span></div>
@@ -132,10 +128,8 @@
     <section id="lobby" class="wide">
       <h2>Vs. Online Player</h2>
       <p id="netStatus" role="status"></p>
-      <form id="address"><label for="server">Match server</label><div class="join"><input id="server" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.1.20"><button>Connect</button></div>
-        <button type="button" id="hostHere" class="sun" hidden>Host on this computer</button></form>
-      <div id="connected" hidden>
-        <div><button id="open">Open a public lobby</button><button id="openQuiet">Open a private lobby</button><button id="quick" class="sun">Quick match by skill</button>
+      <div id="connected">
+        <div><button id="quick" class="sun">Quick match</button><button id="open">Open a public lobby</button><button id="openQuiet">Open a private lobby</button>
           <form id="byCode"><label for="code">Join with a code</label><div class="join"><input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABCD"><button>Join</button></div></form></div>
         <div><h3>Public lobbies</h3><div id="lobbies"></div></div>
       </div>
@@ -209,11 +203,6 @@
       <button id="endDone">Back to title</button>
     </section>
 
-    <section id="bye">
-      <h2>See you next time</h2>
-      <p>Your progress and options are saved. You can close this tab.</p>
-      <button data-back>Back to title</button>
-    </section>
   </div>
 </div>
 <script>/*JS*/</script>

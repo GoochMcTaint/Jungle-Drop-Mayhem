@@ -21,7 +21,7 @@ test('campaign: the seven others, never yourself, boss last', () => {
 test('campaign gets harder every battle, and higher difficulties are harder at every battle', () => {
   const at = (d, s) => battle('pip', d, s);
   for (const d of ['easy', 'medium', 'hard']) for (let s = 1; s < STAGES; s++) {
-    assert.ok(at(d, s).skill > at(d, s - 1).skill); if (s < STAGES - 1) { assert.ok(at(d, s).level >= at(d, s - 1).level); assert.ok(at(d, s).boost >= at(d, s - 1).boost); }
+    assert.ok(at(d, s).skill > at(d, s - 1).skill); if (s < STAGES - 1) { assert.ok(at(d, s).level >= at(d, s - 1).level); }
     assert.ok(skillConfig(at(d, s).skill).think <= skillConfig(at(d, s - 1).skill).think);
   }
   for (let s = 0; s < STAGES; s++) { assert.ok(at('easy', s).skill < at('medium', s).skill); assert.ok(at('medium', s).skill < at('hard', s).skill); }

@@ -1,35 +1,73 @@
-# Stack Clash
+# Jungle Drop Mayhem
 
-Two-board puzzle battle for Windows and Linux. The engine is headless: pure JavaScript, no display,
-deterministic at 60 ticks per second. The game window, CPU, terminal runner and match server all use it.
+Puzzle battle game for Windows, Linux, Steam Deck and Android. The engine is headless: pure JavaScript, no display, deterministic
+at 60 ticks per second. The desktop and phone games, CPU, terminal runner and match server all use the same one.
+It was called Stack Clash up to 0.21, and Stack Attack before that.
 
 Needs Node.js 20 or newer.
 
     npm install
     npm start                 play in a desktop window
     npm test                  run the tests
+    npm run build             the whole game in one page: dist/jungle-drop-mayhem.html
     npm run sim -- --p1 hard --p2 easy --games 20        matches with no display
     npm run sim -- --p1 medium --p2 medium --watch       watch one in the terminal
     npm run dist:win          Windows installer and zip (run on Windows; `npx electron-builder --win zip` also works from Linux)
     npm run dist:linux        Linux AppImage and tar.gz (run on Linux)
     npm run dist:deck         just the AppImage, for a Steam Deck
+    npm run apk               the Android app (see below)
 
 ## Automatic builds
 
 Every push to `main` runs the tests and builds the Steam Deck / Linux and Windows versions (`.github/workflows/build.yml`).
-Each new version number in `package.json` becomes a release with `Stack-Clash.AppImage` and `Stack-Clash-Setup.exe`.
-`Stack-Attack.AppImage` is the same file under the game's old name, for copies installed before 0.20 that still look for it.
-The repository, the save folder and other internal ids also keep the old name, so nobody loses their saves.
+Each new version number in `package.json` becomes a release with `Jungle-Drop-Mayhem.AppImage` and `Jungle-Drop-Mayhem-Setup.exe`.
+`Stack-Clash.AppImage` and `Stack-Attack.AppImage` are the same file under the game's old names, for installed copies that still
+look for them. The save folder and other internal ids also keep the old name, so nobody loses their saves.
+
+## Android
+
+`android/build.sh` packs the page into an app. It signs with the key named by `KEYSTORE`, `KEYSTORE_PASS` and `KEY_ALIAS`.
+**That key never goes in this repository, which is public**: whoever has it can make updates that phones accept as ours.
+The signed app is built in a private repository instead.
 
 ## Steam Deck
 
 In Desktop Mode, run this in Konsole. It downloads the newest release to `~/Applications` and adds it to Steam:
 
-    curl -fsSL https://raw.githubusercontent.com/GoochMcTaint/stack-attack/main/desktop/install-deck.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/GoochMcTaint/Jungle-Drop-Mayhem/main/desktop/install-deck.sh | bash
 
 After that, Options has a **Check for updates** button (`desktop/update.cjs`) that replaces the file and restarts the game.
 
 The game opens fullscreen on a Deck; elsewhere use `--fullscreen` or F11. The Windows version has no update button yet.
+
+## Controls
+
+| | Touch or mouse | Keyboard | Xbox | PlayStation |
+| --- | --- | --- | --- | --- |
+| Swap | Drag a tile onto its neighbor | Z | A | Cross |
+| Rotate the selector | | X | X | Square |
+| Power-up | Double tap anywhere | Space | B | Circle |
+| Special | Tap the bar under your board | Q | Y | Triangle |
+| Raise | Hold the arrow button | Left Shift | RT | R2 |
+| Peek at the rival | Hold the eye button (phones) | | | |
+| Pause | The button in the corner | Esc | Menu | Options |
+
+The engine knows only drags: one number per tick (`drag` in `src/core/config.js`). Touches are in `src/client/input.js`. The keyboard
+and controllers move a selector (`Cursor` in `src/client/keys.js`) whose button turns into the same drag, so every device plays by
+the same rules. Players change keys and buttons under Options; `src/client/controls.js` has that page and moves through the menus.
+
+While a controller is in use, mouse clicks do not count in a match: Steam can send one along with R2 or L2.
+
+Options > Controller says which controllers the game can see. If it finds none on Windows: started from Steam, Steam Input can hide
+the controller from Electron 27 and later (electron/electron#45989), so turn it off for the game. On a Legion Go, FPS mode has to be off
+and both halves attached, or it stops being one ordinary Xbox controller.
+
+## The board and the two layouts
+
+Six wide and thirteen tall everywhere, so difficulty, star goals and the tutorial are the same on every device. `layout()` in
+`src/client/render.js` has two arrangements: `sideBySide` when the window is wider than tall, with both boards, the clock between
+them and a character on either side, and `upright` for phones, with one board and the rival's a peek away. On short phones tiles
+stop shrinking at `TOUCH` and the view follows the stack.
 
 ## Where things are
 
@@ -48,14 +86,16 @@ The game opens fullscreen on a Deck; elsewhere use `--fullscreen` or F11. The Wi
 | `src/shared/perks.js` | Adventure perks: every line, tier and effect |
 | `src/client/characters.js`, `pixels.js` | Sprite engine for the theme's characters |
 | `src/client/backdrop.js` | Turns a theme's scenery into pixel art |
-| `src/client/stage.js` | The title scene, the podium after a match, fighters and carved frames |
+| `src/client/stage.js` | The title scene, the podium after a match and carved frames |
 | `src/client/curtain.js` | The falling blocks between scenes |
 | `src/client/title.js` | Screens before a battle: VS splash and the walk to the next rival |
 | `src/net/` | Online play, client side |
 | `server/` | Match server: lobbies, ratings, skill-based queue, rooms (`hub.js` is the core) |
 | `headless/cli.js` | Terminal runner |
+| `src/client/input.js`, `keys.js`, `controls.js` | Touch, keyboard and controllers, and the menus they move through |
 | `deploy/` | Builds the one-file installer for a hosted server |
 | `desktop/main.cjs`, `steam.cjs` | Desktop window, and the player's Steam display name |
+| `android/` | The Android app around the page |
 
 ## Clear timing
 
@@ -66,7 +106,8 @@ server and both players must use the same setting.
 ## Pace
 
 All in `src/core/config.js`: `RISE_PERIODS` (rising speed), `LOW_ROWS` (how short a stack may get before it refills),
-`comboPush` and `chainPush` (shoves). `makeRow` in `src/core/board.js` decides how many easy matches new rows contain.
+`LEVEL_TICKS` (how often it speeds up), `comboPush` and `chainPush` (shoves), `TOP_GRACE_TICKS` (the last chance when a stack
+is full or stone lands over the top). `makeRow` in `src/core/board.js` decides how many easy matches new rows contain.
 
 ## Power-ups
 
@@ -76,18 +117,18 @@ Their numbers are in `src/core/config.js` under "Power-ups"; how often they arri
 ## Character abilities
 
 Each playable character has one. Matches fill a meter (combos and chains much faster; stronger abilities have bigger meters) and once it is
-full the player sets the ability off (Q or C, Y on a controller). The meter cannot be full again for 15 seconds. It does not use a power-up. They are off in Blitz, and Mossgrin has none.
+full the player sets the ability off by tapping it. The meter cannot be full again for 30 seconds. It does not use a power-up. Mossgrin has none.
 
 | | Ability | Effect on the rival |
 | --- | --- | --- |
-| Dozer | Nap Time | Asleep for 2 seconds: no buttons work |
-| Pip | Sticky | 10 tiles in goo, 2 tries each to move |
+| Dozer | Nap Time | Asleep for 2 seconds: nothing works |
+| Pip | Sticky | 8 tiles in goo, 2 tries each to move |
 | Zuzu | Tricky | Their next power-up works for Zuzu instead |
 | Tango | Flap Flap | A 2-second scramble |
-| Boomer | Never Forget | Boomer's own next power-up has 3 uses. Cannot be used again until they are spent |
+| Boomer | Stomp | Two stomps, 2.5 seconds apart. Each shoves the stack up a row |
 | Prisma | Chameleon | Colors change every half second for 5 seconds |
-| Snaps | Roll | Directions reversed for 4 seconds |
-| Jinx | ROAR | Selector stuck in place for 3 seconds |
+| Snaps | Roll | The board flips over, stays upside down for half a second and flips back, 3.5 seconds in all. Tiles still follow the finger |
+| Jinx | ROAR | Shaking hands: one swap a second for 3 seconds |
 
 The numbers are `ABILITY_*` and those below it in `src/core/config.js`, the rules in `src/core/board.js`, names and text in
 `src/shared/abilities.js`, the drawing in `src/client/abilities.js`. A character's `ability` is set in the theme's `cast.js`.
@@ -100,32 +141,11 @@ The numbers are `ABILITY_*` and those below it in `src/core/config.js`, the rule
 It is only sharp at certain sizes: text drawn on the canvas goes through `textSize` in `render.js`, and the style sheet
 rounds to the same steps with `--px`.
 
-## Controls
-
-While a controller is in use, mouse clicks do not count in a match: Steam can send one along with R2 or L2.
-
-Options > Controller says which controllers the game can see. If it finds none on Windows: started from Steam, Steam Input can hide
-the controller from Electron 27 and later (electron/electron#45989), so turn it off for the game. On a Legion Go, FPS mode has to be off
-and both halves attached, or it stops being one ordinary Xbox controller.
-
-Keyboard and controller defaults are at the top of `src/client/input.js`; players change both under Options. Controllers
-use the browsers' standard button numbers, so one layout covers Xbox, PlayStation and Nintendo pads and only the names shown differ:
-
-| | Xbox | PlayStation |
-| --- | --- | --- |
-| Swap | A | Cross |
-| Rotate | X | Square |
-| Power-up | B | Circle |
-| Raise | RT | R2 |
-| Pause | Menu | Options |
-| Move | D-pad or left stick | D-pad or left stick |
-
-The mouse also works on a keyboard setup: left click swaps, right click rotates. It never moves the selector.
-
 ## Score
 
 `matchScore` in `src/core/config.js`: 100 for three blocks, 200 for four and so on, times a chain
 multiplier (`CHAIN_MULT`: 1, 4, 12, 32, 80, 200, 500, 1000 ...). It never affects play.
+Winning a battle quickly multiplies its score, up to 3 times (`speedBonus` in `src/shared/stars.js`). Not in Blitz, which is timed.
 The bar and the flying points are in `src/client/score.js`. Story and Adventure add up the battles you win; best runs and best
 CPU wins are kept for each difficulty on the player's device.
 
@@ -144,7 +164,8 @@ Hard makes him a playable character (`bossOpen` in `src/shared/unlocks.js`). Not
 
 **Blitz** (`src/shared/blitz.js`) is about points alone. A random rival keeps the pressure on, but
 their score is never shown or compared; the one to beat is your own best. Three ways to play: 3 minutes, 5 minutes, or Survival with
-three lives. Overflowing clears the board; in Survival it also costs a life. It gets two speed levels faster every minute.
+three lives. Overflowing clears the board; in Survival it also costs a life. It gets a speed level faster every 12 seconds (`BLITZ_STEP`), up to 18 levels where battles stop at 12.
+Hard starts at speed 8.
 Best scores are kept for each way and difficulty. Blitz counts toward chain, combo and power-up unlocks, not wins or rank.
 
 **Stars**: a win earns one to three for its score (`src/shared/stars.js`). They are shown after the battle and buy nothing.
@@ -162,11 +183,6 @@ player only and are never used online.
 
 Each character's Story opens with a scene, has another halfway and a third before Mossgrin; each plays once per run and can be skipped. Rivals have a parting word after a battle. All the words are in `src/themes/jungle/story.js`, what stands on the stage is in `props.js`, and the mat under each character's tiles is in `mats.js`. `src/client/cutscene.js` and `src/client/mat.js` draw them.
 
-## Two players on one screen
-
-**Versus, Vs. Local Player**: any two of a controller, another controller and the keyboard, or both halves of the keyboard.
-`Input.sit()` in `src/client/input.js` gives each player their own buttons. It counts for nothing but the score between you.
-
 ## Online play
 
 **Versus, Vs. Online Player** is built around lobbies. A lobby is public (listed) or private (by code), shows both players,
@@ -175,10 +191,10 @@ Quick match pairs players by rating instead.
 
 The screens use one of two clients with the same methods and callbacks:
 
-- `src/net/client.js` talks to the match server. One computer runs it and everyone connects to it: choose **Host on this
-  computer** in the desktop game (the firewall must allow port 8080, and players outside your network need that port
-  forwarded), or `npm run server` and open http://localhost:8080 in two browser windows. A permanent address goes in
-  `src/client/settings.js`.
+- `src/net/client.js` talks to the match server. One computer runs `npm run server` and everyone connects to it on port 8080.
+  A permanent address goes in `src/client/settings.js`. The lobby pages say "not open yet" until there is one.
+- `src/net/standin.js` is a placeholder: while neither is connected, quick match plays a CPU that passes for a player.
+  Remove it before release.
 - `src/net/room.js` links two players directly, with no server. It is what the claude.ai page uses.
 
 ### For a Steam release

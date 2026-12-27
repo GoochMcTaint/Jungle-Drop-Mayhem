@@ -1,6 +1,6 @@
-// The score bar above each board, and the points on their way to it.
+// The score bar above a board, and the points on their way to it.
 // A match shows its worth in the bar (blue points x red chain). As its blocks pop, a small "+200" counts up where
-// the match was and sparks leave for the bar. Then the number itself flies up along the edge between the boards and
+// the match was and sparks leave for the bar. Then the number itself flies up along the edge of the board and
 // lands with the chain's multiplier. It all stays small, and away from where the player is looking.
 import { COLS, POWER_BASE, RISE_UNITS, matchScore, chainMult } from '../core/config.js';
 import { PALETTE } from './blocks.js';
@@ -40,7 +40,7 @@ export class ScoreBars {
         }
       }
       if (mine && this.goals) this.starred(b, i);
-      if (mine && this.best && !this.beaten && b.stats.score > this.best) { this.beaten = true; this.view.fx[i].push({ kind: 'card', text: 'New best!', wide: true, color: '#2c7a2a', x: 3.5, y: 11, born: b.rowsRisen, t: 0, life: 110 }); this.tally.chain = 5; }
+      if (mine && this.best && !this.beaten && b.stats.score > this.best) { this.beaten = true; this.view.fx[i].push({ kind: 'card', text: 'New best!', wide: true, color: '#2c7a2a', x: 2.5, y: 7, born: b.rowsRisen, t: 0, life: 110 }); this.tally.chain = 5; }
       if (!mine && this.best !== null) { q.sparks = []; q.groups = []; q.hand = null; q.hot = 0; }
       q.groups = q.groups.filter((m) => m.left > 0);
       q.sparks = q.sparks.filter((k) => {
@@ -65,7 +65,7 @@ export class ScoreBars {
   starred(b, i) {
     const n = 1 + this.goals.filter((g) => b.stats.score >= g).length;
     if (n <= this.got) return;
-    this.got = n; this.view.fx[i].push({ kind: 'card', text: `${n} stars`, wide: true, color: '#c98a10', x: 3.5, y: 15, born: b.rowsRisen, t: 0, life: 80 }); this.tally.chain = Math.max(this.tally.chain, n + 1);
+    this.got = n; this.view.fx[i].push({ kind: 'card', text: `${n} stars`, wide: true, color: '#c98a10', x: 2.5, y: 9, born: b.rowsRisen, t: 0, life: 80 }); this.tally.chain = Math.max(this.tally.chain, n + 1);
   }
 
   draw(match, info) {
@@ -73,6 +73,7 @@ export class ScoreBars {
     const v = this.view, { g, s, dpr } = v, bw = s * COLS;
     const snap = (n) => Math.round(n * dpr) / dpr, rect = (x, y, w, h, f) => { g.fillStyle = f; g.fillRect(snap(x), snap(y), snap(w), snap(h)); };
     match.boards.forEach((b, i) => {
+      if (!v.sees(i)) return; // out of view
       const slot = i ^ info.side, well = v.wells[slot], q = this.sides[i], { x, y, w, h } = v.hud[slot], small = w < 230, u = small ? 2 : 3;
       // frame with stepped corners
       rect(x + u, y, w - u * 2, h, INK); rect(x, y + u, w, h - u * 2, INK); rect(x + u, y + h, w - u * 2, u, '#00000055');
@@ -93,7 +94,7 @@ export class ScoreBars {
       } else if (this.goals && i === info.side) {
         this.stars ||= [pixelStar(false), pixelStar(true)]; const d = Math.max(1, Math.round(h * 0.6 * dpr / 11)) * 11 / dpr;
         g.imageSmoothingEnabled = false; for (let k = 0; k < 3; k++) g.drawImage(this.stars[+(k < this.got)], snap(x + u * 2 + k * (d + 1)), snap(mid - d / 2 - 1), d, d); g.imageSmoothingEnabled = true;
-      } else v.label(this.best !== null && i !== info.side ? 'Your best' : 'Score', x + u * 3, mid, z, '#b9aede', 'left', null);
+      } else v.label(this.best !== null && i !== info.side ? 'Your best' : i === info.side ? 'Score' : info.names[i], x + u * 3, mid, z, '#b9aede', 'left', null);
       if (this.goals && i === info.side) { // how far to the next star
         const [lo, hi] = [[0, this.goals[0]], this.goals][this.got - 1] || [0, 1], f = this.got > 2 ? 1 : Math.max(0, Math.min(1, (q.rolled - lo) / (hi - lo)));
         rect(x + u, y + h - u * 2, w - u * 2, u, '#15101f'); rect(x + u, y + h - u * 2, (w - u * 2) * f, u, this.got > 2 ? '#ffe788' : '#ffc93d');
@@ -107,7 +108,7 @@ export class ScoreBars {
       const mine = v.own(i), faint = v.own(i) ? 1 : 0.65, big = Math.max(small ? 15 : 18, s * 0.75) * (mine ? 1 : 0.85);
       const path = (k, p) => {
         const f = p * p * (3 - 2 * p), x0 = well.x + (k.x + 0.5) * s, y0 = v.middle(i, k.y);
-        const side = slot ? well.x - 4 - k.bend * 6 : well.x + bw + 4 + k.bend * 6; // the edge between the boards
+        const side = well.x + bw + 4 + k.bend * 6; // up along the edge of the board
         return [(1 - f) ** 2 * x0 + 2 * f * (1 - f) * (side * 2 - (x0 + tx) / 2) + f * f * tx, y0 + (ty - y0) * f * (0.35 + 0.65 * f), f];
       };
       const unit = Math.max(1, Math.round(s * dpr * 0.09)) / dpr;

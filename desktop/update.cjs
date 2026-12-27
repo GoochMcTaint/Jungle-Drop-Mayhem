@@ -3,8 +3,8 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 
-const LATEST = 'https://api.github.com/repos/GoochMcTaint/stack-attack/releases/latest';
-const FILE = 'Stack-Clash.AppImage'; // its name in every release, see .github/workflows/build.yml
+const LATEST = 'https://api.github.com/repos/GoochMcTaint/Jungle-Drop-Mayhem/releases/latest';
+const FILE = 'Jungle-Drop-Mayhem.AppImage'; // its name in every release, see .github/workflows/build.yml
 
 const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
 

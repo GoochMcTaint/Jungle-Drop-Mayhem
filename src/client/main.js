@@ -837,7 +837,7 @@ export function createApp() {
   let hands = null; hands = controls({ join: { down: sitDown, up: standUp, on: () => app.screen === 'join' }, $, all, app, keys: input.keys, view, audio, load, save, seen, reveal, scene, skip, back, away, pause: togglePause, nextLesson, spin, fit: () => fit(), busy: () => curtain.busy, since: () => performance.now() - shownAt,
     lit: (b) => { unpick(); if ('ask' in b.dataset) b.classList.add('picked'); fit(); }, // moving onto a line explains it, so one press opens it
     changed: (name) => { view.powerKey = name('POWER'); view.specialKey = name('SPECIAL'); powerHow(); $('coachQuit').textContent = hands?.keyed ? `Hold ${input.keys.padAt > input.keys.keyAt ? padName(1, input.keys.family) : 'Esc'} to quit` : 'Hold to quit'; if (lesson && lesson.step.type !== 'watch') { $('coachSay').dataset.text = line('say'); if ($('coachDo').textContent) $('coachDo').textContent = line('todo'); } } });
-  $('exit').hidden = !globalThis.desktop; $('exit').onclick = () => globalThis.desktop.exit();
+  const shell = globalThis.desktop || globalThis.Droid; $('exit').hidden = !shell; $('exit').onclick = () => shell.exit();
   document.addEventListener('visibilitychange', () => { audio.rest(document.hidden); if (document.hidden) away(); });
   // ---- the loop ----------------------------------------------------------
   function sounds(m) {

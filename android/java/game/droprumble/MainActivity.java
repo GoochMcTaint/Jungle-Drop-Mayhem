@@ -84,6 +84,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String stuck() {
             String s = getPreferences(MODE_PRIVATE).getString("stuck", ""); getPreferences(MODE_PRIVATE).edit().remove("stuck").apply(); return s;
         }
+        @JavascriptInterface public void exit() { runOnUiThread(new Runnable() { @Override public void run() { finishAndRemoveTask(); } }); }
         @JavascriptInterface public void update() { new Thread() { @Override public void run() { fetch(); } }.start(); }
     }
 

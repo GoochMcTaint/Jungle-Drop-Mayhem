@@ -92,7 +92,7 @@ input:not([type=range]){width:100%;height:46px;margin:0 0 14px;padding:0 12px;fo
 @media(min-width:700px){#profile.items:not([hidden]){display:grid;grid-template-columns:192px minmax(0,1fr);gap:0 26px;align-items:start}#profile.items>.seg,#profile.items>button{grid-column:1/-1}#profile.items #stand{display:contents}#profile.items #model{width:192px;height:312px;grid-column:1;grid-row:2/4;align-self:center}#profile.items #stand>div{grid-column:2;text-align:left}#profile.items #tabItems{grid-column:2}#profile.items .seg.four{grid-template-columns:1.05fr .7fr .95fr 1.3fr}#profile.items .seg.four button{font-size:round(calc(18px*1.08),var(--px))}#profile.items #picker{grid-template-columns:52px 190px 52px;gap:18px}}
 
 @keyframes drop{from{transform:translateY(-120%)}}
-button:disabled{filter:grayscale(1) opacity(.45);cursor:default}
+button:is(:disabled,[aria-disabled=true]){filter:grayscale(1) opacity(.45);cursor:default}
 /* Story and Adventure: text and buttons over the path */
 #panel section#ladder{height:100%;margin:0 auto;padding:10px 0;display:flex;flex-direction:column;justify-content:space-between;align-items:center}
 #meet{color:#fff6dc;text-shadow:-3px 0 0 #1e1728,3px 0 0 #1e1728,0 -3px 0 #1e1728,0 3px 0 #1e1728,-3px -3px 0 #1e1728,3px -3px 0 #1e1728,-3px 3px 0 #1e1728,3px 3px 0 #1e1728,0 6px 0 #1e1728}

@@ -33,7 +33,7 @@ import { Cutscene } from './cutscene.js';
 import { nameplate as logo } from './nameplate.js';
 import { ART } from '../themes/art.js';
 import { ACTIVE } from '../themes/index.js';
-import { cleanProgress, battleDone, blitzDone, storyDone, bossOpen, bossBeaten, toward, describe, claim, collected } from '../shared/unlocks.js';
+import { cleanProgress, battleDone, blitzDone, storyDone, matchDone, matchesLeft, newcomers, LINEUP, bossOpen, bossBeaten, toward, describe, claim, collected } from '../shared/unlocks.js';
 import { HEAD } from './pixels.js';
 import { PALETTE, drawBlock } from './blocks.js';
 import { POWER_LOOK } from './sprites.js';
@@ -68,7 +68,7 @@ export function createApp() {
   let hero = load('hero', 'pip'), rival = load('rival', 'jinx'), level = load('level', 'medium');
    // who is playing: the profile's animal, or the one a story or adventure was started with
   const progress = cleanProgress(load('progress', null)), owned = (id) => progress.got.includes(id); // see src/shared/unlocks.js
-  if (!canPlay(hero) || (hero === BOSS.id && !bossOpen(progress))) hero = 'pip';
+  if (!canPlay(hero) || matchesLeft(progress, hero) || (hero === BOSS.id && !bossOpen(progress))) hero = 'pip';
   const havePic = (p) => !p.unlock || owned(p.id);
   let picture = cleanPicture(load('picture', `pic-${hero}`)); if (!havePic(PICTURES.find((p) => p.id === picture))) picture = PICTURES[0].id; // the player's own; characters are picked before each game
   let mine = hero, wear = cleanWear(load('wear', [])).filter(owned);
@@ -160,13 +160,14 @@ export function createApp() {
   let choosing = null;
   function choose(opts) {
     choosing = opts; app.mode = 'menu'; app.match = null; audio.setSong('menu', 0);
-    picker.open(opts.list, opts.id, opts.foe || opts.bare ? [] : wear); picker.facing = opts.foe || opts.bare ? -1 : 1;
-    $('pickTitle').textContent = opts.title || (opts.foe ? 'Choose your rival' : 'Choose your character'); $('confirm').textContent = opts.foe ? 'Fight' : 'Choose';
-    $('pickRow').replaceChildren(...opts.list.map((id, i) => { const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1; b.ariaLabel = who(id).name; b.style.cssText = `--c:${who(id).theme.frame[0]};--e:${who(id).theme.frame[1]}`; b.append(copy(sprite(id, 'normal'), HEAD)); b.onclick = () => { if (picker.to(i, i > picker.at ? 1 : -1)) turned(); $('confirm').focus({ preventScroll: true }); }; return b; }));
+    picker.open(opts.list, opts.id, opts.foe || opts.bare ? [] : wear); picker.shut = opts.shut || (() => 0); picker.facing = opts.foe || opts.bare ? -1 : 1;
+    $('pickTitle').textContent = opts.title || (opts.foe ? 'Choose your rival' : 'Choose your character');
+    $('pickRow').replaceChildren(...opts.list.map((id, i) => { const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1; b.ariaLabel = who(id).name; b.style.cssText = `--c:${who(id).theme.frame[0]};--e:${who(id).theme.frame[1]}`; const face = copy(sprite(id, 'normal'), HEAD); if (picker.shut(id)) lock(face.getContext('2d'), 28, 20); b.append(face); b.onclick = () => { if (picker.to(i, i > picker.at ? 1 : -1)) turned(); $('confirm').focus({ preventScroll: true }); }; return b; }));
     show('pick'); paintPick(); $('confirm').focus({ preventScroll: true });
   }
   function paintPick() {
     const c = who(picker.id), a = abilityOf(c.id), s = $('pick').style; s.setProperty('--c', c.theme.frame[0]); s.setProperty('--e', c.theme.frame[1]);
+    const left = picker.shut(c.id); $('pickTag').textContent = left ? `Unlocks in ${left} ${left > 1 ? 'matches' : 'match'}` : 'Special'; $('confirm').textContent = left ? 'Locked' : choosing.foe ? 'Fight' : 'Choose'; $('confirm').ariaDisabled = !!left;
     $('pickAbility').textContent = a ? a.name : 'None'; $('pickAbout').textContent = a ? (choosing.foe ? a.against : a.about) : 'Mossgrin has no special.'; $('pickDemo').hidden = !a;
     [...$('pickRow').children].forEach((b, i) => b.setAttribute('aria-pressed', i === picker.at)); if (app.screen === 'pick') fit(); // some descriptions are longer
   }
@@ -174,7 +175,7 @@ export function createApp() {
   const spin = (d) => { if (!picker.locked) { picker.turn(d); turned(); } };
   $('pickPrev').onclick = () => spin(-1); $('pickNext').onclick = () => spin(1);
   $('confirm').onclick = () => {
-    if (picker.locked) return;
+    if (picker.locked) return; if (picker.shut(picker.id)) return audio.play('stuck');
     const { done } = choosing, id = picker.id; audio.voice(id, { big: true }); audio.play('bank', { chain: 4 });
     setTimeout(() => { if (app.screen === 'pick') swapTo(() => done(id)); }, picker.lock());
   };
@@ -182,12 +183,13 @@ export function createApp() {
   $('pick').addEventListener('pointerdown', (e) => { swipe = e.target.closest('button') ? null : e.clientX; });
   $('pick').addEventListener('pointerup', (e) => { const d = swipe === null ? 0 : e.clientX - swipe; swipe = null; if (Math.abs(d) > 36) spin(d < 0 ? 1 : -1); });
   // Your own character. Whoever you pick is also the one in your profile.
-  function chooseHero(back, done, online = false) { choose({ online, list: (bossOpen(progress) ? [...PLAYABLE, BOSS] : PLAYABLE).map((c) => c.id), id: mine, back, done: (id) => { mine = hero = id; save('hero', id); done(); } }); }
+  const alone = () => progress.played < 1; // only Pip so far, so there is nothing to choose
+  function chooseHero(back, done, online = false) { choose({ online, list: bossOpen(progress) ? [...LINEUP, BOSS.id] : LINEUP, shut: (id) => matchesLeft(progress, id), id: mine, back, done: (id) => { mine = hero = id; save('hero', id); done(); } }); }
   function chooseRival() {
     kind = 'cpu'; hero = mine;
-    choose({ foe: true, title: `Choose your rival: ${title(level)}`, list: PLAYABLE.map((c) => c.id), id: rival, back: versusCpu, done: (id) => { rival = id; save('rival', id); startBattle({ rival, skill: { easy: 0, medium: 0.5, hard: 1 }[level], level: { easy: 0, medium: 1, hard: 2 }[level], difficulty: level }, `${title(level)} CPU`); } });
+    choose({ foe: true, title: `Choose your rival: ${title(level)}`, list: PLAYABLE.map((c) => c.id), id: rival, back: alone() ? rivalList : versusCpu, done: (id) => { rival = id; save('rival', id); startBattle({ rival, skill: { easy: 0, medium: 0.5, hard: 1 }[level], level: { easy: 0, medium: 1, hard: 2 }[level], difficulty: level }, `${title(level)} CPU`); } });
   }
-  const versusCpu = () => chooseHero(() => popTo('versus', 'Vs. CPU', title(level)), chooseRival);
+  const rivalList = () => popTo('versus', 'Vs. CPU', title(level)), versusCpu = () => (alone() ? chooseRival() : chooseHero(rivalList, chooseRival));
   function tellAbility(el, id, facing = false) { const a = abilityOf(id), b = document.createElement('b'); el.hidden = !a; if (a) { b.textContent = a.name; el.replaceChildren(b, ` ${facing ? a.against : a.about}`); } }
   const nameplate = (el, c) => el.replaceChildren(c.name + ' ', Object.assign(document.createElement('span'), { textContent: c.animal }));
 
@@ -241,7 +243,9 @@ export function createApp() {
   const reveal = new Reveal($, audio, view.calm, () => { const el = heldFocus; heldFocus = null; input.clear(); if (el?.isConnected && seen(el)) el.focus({ preventScroll: true }); });
   let heldFocus = null;
   function earned() {
-    const fresh = claim(progress), pages = [], kindOf = (k) => (k.face ? 'Profile picture' : SLOTS.find(([s]) => s === k.slot)[1]), artOf = (k) => (k.face ? pictureArt(k.id) : icons38[k.id]); save('progress', progress);
+    const fresh = claim(progress), pages = [], kindOf = (k) => (k.face ? 'Profile picture' : SLOTS.find(([s]) => s === k.slot)[1]), artOf = (k) => (k.face ? pictureArt(k.id) : icons38[k.id]);
+    for (const id of newcomers(progress)) { const next = LINEUP.map((k) => matchesLeft(progress, k)).find((n) => n); pages.push({ heading: 'New character!', name: who(id).name, kind: who(id).animal, how: `Special: ${abilityOf(id).name}. ${next ? `The next one joins in ${next} ${next > 1 ? 'matches' : 'match'}.` : 'That is the whole crew!'}`, count: `${LINEUP.indexOf(id) + 1} of ${LINEUP.length} characters`, arts: [copy(sprite(id, 'happy'), HEAD)] }); }
+    save('progress', progress);
     if (bossOpen(progress) && !load('metBoss', false)) { save('metBoss', true); pages.push({ heading: 'New character!', name: BOSS.name, how: 'Choose him before your next battle.', arts: [copy(sprite(BOSS.id, 'happy'), HEAD)] }); }
     const [have, all] = collected(progress);
     if (fresh.length > 4) pages.push({ heading: 'New collectibles!', name: `${fresh.length} at once`, how: 'Find them all in your profile.', count: `${have} of ${all} collected`, arts: fresh.slice(0, 10).map(artOf) });
@@ -295,17 +299,18 @@ export function createApp() {
   const levels = (go, tip) => ['easy', 'medium', 'hard'].map((d) => ({ name: title(d), tip: tip ? tip(d) : bestFor(d) ? `Your best: ${points(bestFor(d))}` : '', go: () => go(d) }));
   const journeys = (what, name) => () => {
     setup = what; const kept = savedGame();
-    const fresh = () => levels((d) => chooseHero(() => (kept ? popTo(name, 'New game', title(d)) : popTo(name, title(d))), () => {
-      if (what === 'run') { run = newRun(hero, d, seed()); save('adventure', run); return path(); }
+    const begin = (d) => {
+      hero = mine; if (what === 'run') { run = newRun(hero, d, seed()); save('adventure', run); return path(); }
       campaign = { hero, level: d, stage: 0, tries: 0, score: 0 }; save('campaign', campaign); act(OPENINGS[hero], ladder);
-    }));
+    };
+    const fresh = () => levels((d) => (alone() ? begin(d) : chooseHero(() => (kept ? popTo(name, 'New game', title(d)) : popTo(name, title(d))), () => begin(d))));
     if (!kept) return fresh();
     return [{ name: 'Continue', tip: `${who(kept.hero).name} on ${title(kept.level)}, ${what === 'run' ? `round ${kept.round + 1} of ${ROUNDS}` : `battle ${kept.stage + 1} of ${STAGES}`}.`, go: () => { if (what === 'run') { run = savedGame(); path(); } else { campaign = savedGame(); ladder(); } } },
       { name: 'New game', tip: 'This replaces the game you have saved.', ask: true, more: fresh }];
   };
   const POPS = {
     story: journeys('campaign', 'story'), adventure: journeys('run', 'adventure'),
-    blitz: () => ['3', '5', 'survival'].map((w) => ({ name: WAYS[w].name, more: () => { setup = 'blitz'; way = w; return levels((d) => chooseHero(() => popTo('blitz', WAYS[w].name, title(d)), () => blitz(d))); } })),
+    blitz: () => ['3', '5', 'survival'].map((w) => ({ name: WAYS[w].name, more: () => { setup = 'blitz'; way = w; return levels((d) => (alone() ? blitz(d) : chooseHero(() => popTo('blitz', WAYS[w].name, title(d)), () => blitz(d)))); } })),
     versus: () => [
       { name: 'Vs. CPU', more: () => levels((d) => { level = d; save('level', d); versusCpu(); }, (d) => (best.cpu[d] ? `Best win: ${points(best.cpu[d])}` : '')) },
       ...(view.wide ? [{ name: 'Vs. Local Player', go: () => seats() }] : []), // it takes room for two boards, and keys or controllers
@@ -550,7 +555,7 @@ export function createApp() {
   }
   $('byCode').onsubmit = (e) => { e.preventDefault(); const c = $('code').value.trim(); if (c) online?.join(c, myLook()); };
   $('open').onclick = () => online?.openLobby(myLook()); $('openQuiet').onclick = () => online?.openLobby(myLook(), false);
-  $('quick').onclick = () => swapTo(() => chooseHero(lobby, quickMatch, true));
+  $('quick').onclick = () => swapTo(() => (alone() ? quickMatch() : chooseHero(lobby, quickMatch, true)));
   function quickMatch() { choosing = null; wait('Finding a match'); $('waitText').textContent = 'Looking for a player near your rank'; if (!online?.live || online.rated === false) { hangUp(); online = new StandIn({ on: { status: (t) => { $('waitText').textContent = t; audio.play('bank', { chain: 3 }); }, start: startOnline, end: (m) => { serverResult = m; } } }); } online.queue(myLook()); }
   // The lobby itself: the two of you, the score so far, and Ready. The match starts when both are.
   function showRoom() { app.mode = 'menu'; app.match = null; hero = mine; audio.setSong('menu', 0); show('room'); paintRoom(); ($('roomReady').disabled ? $('roomPick') : $('roomReady')).focus({ preventScroll: true }); }
@@ -588,11 +593,12 @@ export function createApp() {
   function blitzResult() {
     const m = app.match, me = m.boards[0].stats, level = current.difficulty, old = bestFor(level) || 0, survival = current.way === 'survival';
     const stars = starsFor(targets(), me.score); runBest = record('blitz', `${current.way}|${level}`, me.score);
-    blitzDone(progress, me); save('progress', progress); news = true;
+    blitzDone(progress, me); save('progress', progress);
     const lasted = survival ? `You lasted ${mmss(Math.floor(m.clock / 60))}. ` : '';
     finish(runBest ? 'New best!' : survival ? 'Out of lives' : 'Time’s up!', lasted + (!old ? 'That is the score to beat.' : runBest ? `You beat your old best by ${points(me.score - old)}.` : me.score === old ? 'You matched your best exactly.' : `${points(old - me.score)} short of your best.`), true, { stars });
   }
   function result() {
+    if (serverResult?.winner !== 'void') { matchDone(progress); save('progress', progress); news = true; }
     if (kind === 'local') return duelResult();
     if (kind === 'blitz' && app.mode === 'play') return blitzResult();
     runBest = false;
@@ -622,7 +628,7 @@ export function createApp() {
       else detail = end === 'retry' ? 'You cheat death. This round starts over.' : `${them} ends your run.`;
       save('adventure', end === 'won' || end === 'over' ? null : run);
     }
-    if (offline) { save('progress', progress); news = true; }
+    if (offline) save('progress', progress);
     if (offline && w !== 'draw' && !go) detail = parting(current.rival, won) + (/ went over the top\.$/.test(detail) && !detail.slice(0, -1).includes('.') ? '' : ` ${detail}`);
     finish(w === 'draw' ? 'Draw' : won ? 'You win' : 'You lose', detail, won, { end, go, stars: got, rank: offline ? [was, progress.rank] : null });
   }
@@ -653,7 +659,7 @@ export function createApp() {
   }
   // The stars land, then the rank counts up, then anything unlocked is announced.
   $('backMenu').onclick = () => { toTitle(); show('modes'); };
-  let award = null, news = false;
+  let award = null, news = progress.met < progress.played; // news: something may have been earned that has not been told
   function tell() { if (!news) return false; news = false; return earned(); }
   function paintAward(now) {
     const t = (now - shownAt) / 1000, { got, rank } = award;

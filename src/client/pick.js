@@ -55,7 +55,7 @@ export class Picker {
       const w = SIZE * z, h = (TALL + HEAD) * z, y = floor - (1 - near) * zoom * 9 + z - hop;
       g.save(); g.imageSmoothingEnabled = false; g.globalAlpha = front ? 1 : Math.max(0, Math.min(1, 2.6 - a)) * (1 - gone); g.translate(snap(x), snap(y)); if (this.facing < 0) g.scale(-1, 1);
       const art = walker(id, 0, mood, this.wear); g.drawImage(art, -w / 2, -h, w, h);
-      if (a > 0.02) { g.globalAlpha *= Math.min(1, a) * 0.62; g.drawImage(this.shade(id, art), -w / 2, -h, w, h); }
+      const dark = Math.max(Math.min(1, a) * 0.62, this.shut(id) ? 0.86 : 0); if (dark > 0.02) { g.globalAlpha *= dark; g.drawImage(this.shade(id, art), -w / 2, -h, w, h); }
       g.restore();
     }
     if (this.locked && !v.calm) { // chosen: a white flash and a burst of blocks

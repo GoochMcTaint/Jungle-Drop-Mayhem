@@ -2,7 +2,7 @@
 // No graphics or storage here. The client saves the progress object after every change.
 import { ITEMS } from './items.js';
 import { PICTURES } from './pictures.js';
-import { who, BOSS } from './roster.js';
+import { who, BOSS, PLAYABLE } from './roster.js';
 import { rankAfter, METALS, STEP } from './rank.js';
 
 // Everything that can be earned: things to wear, and profile pictures.
@@ -10,20 +10,30 @@ export const COLLECTIBLES = [...ITEMS, ...PICTURES.filter((p) => p.unlock)];
 // How many the player has, out of how many they know of.
 export const collected = (p) => [p.got.length, COLLECTIBLES.filter((k) => !k.secret || p.got.includes(k.id)).length];
 
+// Who joins the cast after how many finished matches, won or lost, in any mode. Easy specials come first; nobody is stronger than the rest.
+export const JOINS = { pip: 0, dozer: 1, boomer: 3, tango: 5, zuzu: 7, jinx: 9, prisma: 12, snaps: 15 };
+export const LINEUP = PLAYABLE.map((c) => c.id).sort((a, b) => JOINS[a] - JOINS[b]);
+const EVERYONE = Math.max(...Object.values(JOINS));
+export const matchesLeft = (p, id) => Math.max(0, (JOINS[id] || 0) - p.played);
+export const matchDone = (p) => { p.played++; };
+// Who has joined since this was last asked.
+export function newcomers(p) { const fresh = LINEUP.filter((id) => JOINS[id] <= p.played && JOINS[id] > p.met); p.met = p.played; return fresh; }
+
 const LEVELS = ['easy', 'medium', 'hard'];
 const rank = (l) => LEVELS.indexOf(l);
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const num = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
 // rank: points, see rank.js. wins: "rival|level" -> count. runs: finished stories as "hero|level|flawless". now: wins in a row so far. fast: quickest win in seconds, 0 for none. got: item ids, kept for good
-// even if an item's conditions change later.
+// even if an item's conditions change later. played: finished matches. met: how many of those the newcomers have been announced for.
 export function cleanProgress(v) {
   const o = v && typeof v === 'object' ? v : {}, wins = {};
   for (const [k, n] of Object.entries(o.wins || {})) if (rank(k.split('|')[1]) >= 0 && num(n)) wins[k] = num(n);
+  const played = 'played' in o ? num(o.played) : v && typeof v === 'object' ? EVERYONE : 0; // a save from before characters were earned has them all
   const list = (a) => (Array.isArray(a) ? [...new Set(a.filter((x) => typeof x === 'string'))] : []);
   // Battles won before there were ranks count too, as plain two-star wins.
   const before = () => Object.entries(wins).reduce((n, [k, times]) => { for (let i = 0; i < times; i++) n = rankAfter(n, { won: true, level: k.split('|')[1], stars: 2, chain: 1 }, !!wins[`${BOSS.id}|hard`]); return n; }, 0);
-  return { rank: Number.isFinite(o.rank) ? num(o.rank) : before(), wins, runs: list(o.runs).filter((r) => rank(r.split('|')[1]) >= 0), tutorial: o.tutorial === true, chain: num(o.chain), combo: num(o.combo), score: num(o.score), streak: num(o.streak), now: num(o.now), powers: num(o.powers), fast: num(o.fast), comeback: o.comeback === true, got: list(o.got).filter((id) => COLLECTIBLES.some((k) => k.id === id)) };
+  return { played, met: 'met' in o ? num(o.met) : played, rank: Number.isFinite(o.rank) ? num(o.rank) : before(), wins, runs: list(o.runs).filter((r) => rank(r.split('|')[1]) >= 0), tutorial: o.tutorial === true, chain: num(o.chain), combo: num(o.combo), score: num(o.score), streak: num(o.streak), now: num(o.now), powers: num(o.powers), fast: num(o.fast), comeback: o.comeback === true, got: list(o.got).filter((id) => COLLECTIBLES.some((k) => k.id === id)) };
 }
 
 // What happened. Best chain, combo and score count from any finished battle, won or lost.

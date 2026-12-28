@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ITEMS } from '../src/shared/items.js';
 import { PICTURES, cleanPicture } from '../src/shared/pictures.js';
-import { COLLECTIBLES, collected, cleanProgress, battleDone, storyDone, bossOpen, toward, describe, claim } from '../src/shared/unlocks.js';
+import { COLLECTIBLES, collected, cleanProgress, battleDone, storyDone, matchDone, matchesLeft, newcomers, LINEUP, bossOpen, toward, describe, claim } from '../src/shared/unlocks.js';
 import { rankOf, rankAfter, METALS, FREE_TOP, NO_BOSS_TOP } from '../src/shared/rank.js';
 import { PLAYABLE, BOSS, who } from '../src/shared/roster.js';
 
@@ -67,4 +67,16 @@ test('profile pictures: eight are free, the rest are earned, and Mossgrin\u2019s
   p.rank = 1499; assert.ok(!has(p, 'pic-silver')); p.rank = 1500; assert.ok(has(p, 'pic-silver')); assert.equal(rankOf(1500).name, 'Silver 5');
   storyDone(p, { hero: 'pip', level: 'hard', flawless: false }); assert.ok(has(p, 'pic-mossgrin')); assert.equal(collected(p)[1], all + 1);
   assert.equal(cleanPicture('pic-bomb'), 'pic-bomb'); assert.equal(cleanPicture({}), PICTURES[0].id); assert.equal(cleanPicture('<b>', 'pic-pip'), 'pic-pip');
+});
+
+test('the cast: Pip first, everyone else within 15 finished matches, each announced once', () => {
+  const p = cleanProgress(null), joined = []; assert.deepEqual(LINEUP.filter((id) => !matchesLeft(p, id)), ['pip']); assert.equal(LINEUP.length, 8);
+  for (let i = 1; i <= 20; i++) { matchDone(p); for (const id of newcomers(p)) { assert.equal(matchesLeft(p, id), 0); joined.push([id, i]); } assert.deepEqual(newcomers(p), []); }
+  assert.deepEqual(joined.map(([id]) => id), LINEUP.slice(1)); assert.equal(joined[0][1], 1); assert.equal(joined.at(-1)[1], 15);
+  assert.deepEqual(cleanProgress(JSON.parse(JSON.stringify(p))), p, 'survives saving');
+});
+
+test('the cast: a save from before keeps everyone, and a match closed before the news still tells it', () => {
+  const old = cleanProgress({ wins: {} }); assert.ok(LINEUP.every((id) => !matchesLeft(old, id))); assert.deepEqual(newcomers(old), []);
+  const p = cleanProgress(null); matchDone(p); assert.deepEqual(newcomers(cleanProgress(JSON.parse(JSON.stringify(p)))), ['dozer']);
 });

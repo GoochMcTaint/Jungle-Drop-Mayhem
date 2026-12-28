@@ -1,6 +1,6 @@
 {
   "name": "stack-attack",
-  "version": "0.23.1",
+  "version": "0.24.0",
   "description": "Puzzle battle game with a headless, deterministic engine. Windows, Linux and Android.",
   "author": "Jungle Drop Mayhem",
   "type": "module",

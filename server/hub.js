@@ -1,5 +1,5 @@
 import { Matchmaker } from './matchmaking.js';
-import { RatingStore, rate } from './ratings.js';
+import { RatingStore, rate, apart } from './ratings.js';
 import { Room } from './room.js';
 import { PROTOCOL } from '../src/net/protocol.js';
 import { cleanLook } from '../src/net/look.js';
@@ -19,7 +19,7 @@ export class Hub {
 
   // send(msg) delivers to this player; close() drops them. Returns the connection's two events.
   connect(send, close) {
-    const c = { send, close, player: null, room: null, side: 0, look: null, lobby: null, ready: false, browsing: false };
+    const c = { send, close, player: null, room: null, side: 0, look: null, lobby: null, ready: false, browsing: false, foe: null };
     return {
       message: (m) => { if (m && typeof m === 'object') this.receive(c, m); else close(); },
       closed: () => this.drop(c),
@@ -38,9 +38,13 @@ export class Hub {
     if (m.t === 'in') return c.room?.input(c.side, m.f, m.b, Date.now());
     if (m.t === 'hash') return c.room?.hash(c.side, m.f, m.h);
     if (c.room) { if (m.t === 'leave') { const { room, side } = c; this.idle(c); room.leave(side); } return; }
-    if (m.t === 'browse') { c.browsing = true; return c.send(this.list()); }
+    if (m.t === 'browse') { c.browsing = true; return c.send(this.list(c)); }
     if (m.t === 'leave') return this.idle(c);
     const l = c.lobby;
+    if (m.t === 'block') { // whoever is in the lobby with them, or was in their last match
+      const them = l?.seats.find((s) => s && s !== c)?.player.token || c.foe; if (!them) return;
+      this.store.block(c.player, them); this.idle(c); c.foe = null; if (c.browsing) c.send(this.list(c)); return;
+    }
     if (m.t === 'ready') { if (l?.seats[1]) { c.ready = !!m.on; this.tell(l); if (l.seats.every((s) => s.ready)) this.start(...l.seats, false); } return; }
     // Everything below shows the player to others, so a character is required.
     const look = cleanLook(m.look); if (!look) return c.send({ t: 'error', text: 'Pick a character first.' });
@@ -52,7 +56,7 @@ export class Hub {
       this.tell(c.lobby); this.announce();
     } else if (m.t === 'join') {
       const to = this.lobbies.get(String(m.code).trim().toUpperCase());
-      if (!to || to === l) return c.send({ t: 'error', text: 'That lobby is no longer open.' });
+      if (!to || to === l || apart(c.player, to.seats[0].player)) return c.send({ t: 'error', text: 'That lobby is no longer open.' });
       if (to.seats[1]) return c.send({ t: 'error', text: 'That lobby is full.' });
       this.idle(c); c.look = look; c.lobby = to; to.seats[1] = c;
       this.tell(to); this.announce();
@@ -67,10 +71,10 @@ export class Hub {
     const players = l.seats.map((s) => s && { name: s.player.name, ready: s.ready, ...s.look });
     l.seats.forEach((s, side) => s?.send({ t: 'room', room: { code: l.code, open: l.open, side, players, score: l.score } }));
   }
-  list() {
-    return { t: 'lobbies', list: [...this.lobbies.values()].filter((l) => l.open && !l.seats[1]).map(({ code, seats: [h] }) => ({ code, name: h.player.name, rating: h.player.rating, ...h.look })) };
+  list(c) {
+    return { t: 'lobbies', list: [...this.lobbies.values()].filter((l) => l.open && !l.seats[1] && !apart(c.player, l.seats[0].player)).map(({ code, seats: [h] }) => ({ code, name: h.player.name, rating: h.player.rating, ...h.look })) };
   }
-  announce() { const l = this.list(); for (const c of this.online.values()) if (c.browsing && !c.room) c.send(l); }
+  announce() { for (const c of this.online.values()) if (c.browsing && !c.room) c.send(this.list(c)); }
 
   idle(c) { // leave any lobby or queue. Whoever stays behind keeps the lobby
     this.maker.remove(c.player.token); c.ready = false;
@@ -86,7 +90,7 @@ export class Hub {
     room?.leave(side);
     if (this.online.get(c.player.token) !== c) return;
     this.online.delete(c.player.token);
-    if (!c.player.games) this.store.forget(c.player.token); // nothing to remember yet
+    if (!c.player.games && !c.player.blocks.length && !c.player.reports.length) this.store.forget(c.player.token); // nothing to remember yet
   }
 
   // Lobby matches are friendly; only quick match changes ratings.
@@ -102,20 +106,20 @@ export class Hub {
       pair.forEach((c, i) => {
         c.room = null; c.ready = false;
         c.send({ t: 'end', winner, reason, rated, rating: c.player.rating, change: change[i] });
-        if (c.browsing) c.send(this.list());
+        if (c.browsing) c.send(this.list(c));
       });
       if (l && this.lobbies.has(l.code)) this.tell(l);
     }, Date.now(), [a.look.char, b.look.char]);
     pair.forEach((c, i) => {
       c.room = room; c.side = i;
-      const foe = pair[1 - i].player;
+      const foe = pair[1 - i].player; c.foe = foe.token;
       c.send({ t: 'start', seed, side: i, rated, chars: [a.look.char, b.look.char], wear: [a.look.wear, b.look.wear], opponent: foe.name, opponentRating: foe.rating });
     });
   }
 
   // Call about twice a second.
   tick(now = Date.now()) {
-    for (const [x, y] of this.maker.tick(now)) {
+    for (const [x, y] of this.maker.tick(now, (x, y) => { const a = this.online.get(x), b = this.online.get(y); return !a || !b || apart(a.player, b.player); })) {
       const a = this.online.get(x), b = this.online.get(y);
       if (a && b) this.start(a, b, true);
     }

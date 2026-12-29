@@ -13,13 +13,14 @@ export class Matchmaker {
   range(q, now) { return Math.min(RANGE.max, Math.round(RANGE.start + RANGE.perSecond * (now - q.since) / 1000)); }
 
   // Returns pairs of ids. Longest-waiting players pick first, nearest rating wins.
-  tick(now) {
+  // apart(a, b): true for two who must not meet.
+  tick(now, apart = () => false) {
     const pairs = [], used = new Set();
     for (const a of this.queue) { // already in arrival order
       if (used.has(a.id)) continue;
       let best = null, gap = Infinity;
       for (const b of this.queue) {
-        if (b === a || used.has(b.id)) continue;
+        if (b === a || used.has(b.id) || apart(a.id, b.id)) continue;
         const d = Math.abs(a.rating - b.rating);
         // Both must accept the gap, so a newcomer is not handed to a desperate veteran.
         if (d <= Math.min(this.range(a, now), this.range(b, now)) && d < gap) { best = b; gap = d; }

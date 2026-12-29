@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Match server. PORT=8080 RATINGS=ratings.json node server/server.js
+// PROXY=1: only this computer can reach it, through a web server that adds the encryption (see deploy/).
 import http from 'node:http';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +13,7 @@ const LIMIT = { players: 500, perAddress: 16, messagesPerSecond: 240 };
 
 const PAGE = fileURLToPath(new URL('../dist/jungle-drop-mayhem.html', import.meta.url));
 
-export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, limit = LIMIT } = {}) {
+export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, limit = LIMIT, proxy = false } = {}) {
   const hub = new Hub(ratingsFile ? new FileStore(ratingsFile) : undefined);
 
   const web = http.createServer((req, res) => {
@@ -28,7 +29,8 @@ export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, lim
   wss.on('error', () => {}); // reported by the http server below
   const from = new Map(); // address -> open connections
   wss.on('connection', (ws, req) => {
-    const ip = req.socket.remoteAddress, count = (from.get(ip) || 0) + 1;
+    const ip = (proxy && req.headers['x-forwarded-for']?.split(',').pop().trim()) || req.socket.remoteAddress, // behind the web server everybody would look the same
+      count = (from.get(ip) || 0) + 1;
     if (count > limit.perAddress || wss.clients.size > limit.players) return ws.terminate();
     from.set(ip, count);
     ws.on('close', () => (from.get(ip) > 1 ? from.set(ip, from.get(ip) - 1) : from.delete(ip)));
@@ -49,7 +51,7 @@ export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, lim
 
   return new Promise((ok, fail) => {
     web.once('error', (e) => { clearInterval(timer); fail(e); });
-    web.listen(port, () => ok({
+    web.listen(port, proxy ? '127.0.0.1' : undefined, () => ok({
       port: web.address().port, hub,
       close: () => { clearInterval(timer); clearInterval(pulse); for (const s of wss.clients) s.terminate(); wss.close(); web.close(); },
     }));
@@ -57,6 +59,6 @@ export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, lim
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const s = await startServer({ port: +(process.env.PORT || 8080), ratingsFile: process.env.RATINGS || 'ratings.json' });
+  const s = await startServer({ port: +(process.env.PORT || 8080), ratingsFile: process.env.RATINGS || 'ratings.json', proxy: !!process.env.PROXY });
   console.log(`Jungle Drop Mayhem server: http://localhost:${s.port}`);
 }

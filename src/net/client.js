@@ -23,6 +23,7 @@ export class OnlineClient {
   ready(on) { this.send({ t: 'ready', on }); }
   queue(look) { this.send({ t: 'queue', look }); }
   leave() { this.send({ t: 'leave' }); }
+  block() { this.send({ t: 'block' }); } // whoever is in the lobby, or was in the last match
   close() { this.on = {}; this.ws.close(); }
 
   receive(m) {

@@ -1,8 +1,12 @@
 #!/bin/bash
 # Jungle Drop Mayhem match server installer for Debian 12+ or Ubuntu 24.04+.
-# Run as root. Safe to run again: it updates the server and keeps everyone's ratings.
+# Run as root:  bash install-server.sh play.example.com
+# The address must already point at this server. It gets an encrypted connection (wss://), which phones insist on; the
+# certificate comes from Let's Encrypt and renews itself. Without an address: unencrypted, on port 8080, for trying out.
+# Safe to run again: it updates the server and keeps everyone's ratings.
 set -euo pipefail
 PORT=8080
+DOMAIN=${1:-}
 DIR=/opt/stack-attack
 say() { echo; echo "== $*"; }
 
@@ -18,6 +22,13 @@ if [ "$(major)" -lt 18 ]; then
   apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends nodejs curl
 fi
 [ "$(major)" -ge 18 ] || { echo "This system's Node.js is too old. Reinstall the server with Debian 13 and try again."; exit 1; }
+
+if [ -n "$DOMAIN" ] && ! command -v caddy >/dev/null; then
+  say "Installing the web server that adds the encryption"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get -o DPkg::Lock::Timeout=600 update -q
+  apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends caddy
+fi
 
 say "Installing the match server"
 mkdir -p "$DIR/server" "$DIR/dist"
@@ -38,7 +49,7 @@ Wants=network-online.target
 
 [Service]
 ExecStart=$(command -v node) $DIR/server/server.mjs
-Environment=PORT=$PORT RATINGS=/var/lib/stack-attack/ratings.json
+Environment=PORT=$PORT RATINGS=/var/lib/stack-attack/ratings.json ${DOMAIN:+PROXY=1}
 Restart=always
 RestartSec=3
 # Runs as its own throwaway user that can write only its ratings file.
@@ -55,17 +66,28 @@ WantedBy=multi-user.target
 UNIT
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-  say "Opening port $PORT in the firewall"
-  ufw allow "$PORT/tcp"
+  say "Opening the firewall"
+  if [ -n "$DOMAIN" ]; then ufw allow 80/tcp; ufw allow 443/tcp; else ufw allow "$PORT/tcp"; fi
 fi
 
 say "Starting"
 systemctl daemon-reload
 systemctl enable stack-attack
 systemctl restart stack-attack
+if [ -n "$DOMAIN" ]; then
+  printf '%s {\n  encode gzip\n  reverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PORT" > /etc/caddy/Caddyfile
+  systemctl enable caddy
+  systemctl restart caddy
+fi
 
 for _ in $(seq 20); do
   if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+    if [ -n "$DOMAIN" ]; then
+      echo; echo "SUCCESS. The match server is running and will restart by itself."
+      echo "Check it by opening https://$DOMAIN in a browser. The first time can take a minute."
+      echo "Address for the game: wss://$DOMAIN"
+      exit 0
+    fi
     IP=$(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.' | grep -vE '^(10|127|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.' | head -1 || true)
     echo
     echo "SUCCESS. The match server is running and will restart by itself."

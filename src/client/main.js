@@ -5,7 +5,6 @@ import { Bot } from '../ai/bot.js';
 import { TICKS_PER_SECOND, COUNTDOWN_TICKS, COLORS, ROWS, START_ROWS } from '../core/config.js';
 import { OnlineClient } from '../net/client.js';
 import { RoomClient, findRoom } from '../net/room.js';
-import { StandIn } from '../net/standin.js';
 import { PLAYABLE, BOSS, who, canPlay } from '../shared/roster.js';
 import { battle, rivals, STAGES } from '../shared/campaign.js';
 import { newRun, cleanRun, roundBattle, roundDone, takePerk, goals, ROUNDS } from '../shared/adventure.js';
@@ -187,8 +186,9 @@ export function createApp() {
   function chooseHero(back, done, online = false) { choose({ online, list: bossOpen(progress) ? [...LINEUP, BOSS.id] : LINEUP, shut: (id) => matchesLeft(progress, id), id: mine, back, done: (id) => { mine = hero = id; save('hero', id); done(); } }); }
   function chooseRival() {
     kind = 'cpu'; hero = mine;
-    choose({ foe: true, title: `Choose your rival: ${title(level)}`, list: PLAYABLE.map((c) => c.id), id: rival, back: alone() ? rivalList : versusCpu, done: (id) => { rival = id; save('rival', id); startBattle({ rival, skill: { easy: 0, medium: 0.5, hard: 1 }[level], level: { easy: 0, medium: 1, hard: 2 }[level], difficulty: level }, `${title(level)} CPU`); } });
+    choose({ foe: true, title: `Choose your rival: ${title(level)}`, list: PLAYABLE.map((c) => c.id), id: rival, back: alone() ? rivalList : versusCpu, done: (id) => { rival = id; save('rival', id); fightCpu(); } });
   }
+  const fightCpu = () => startBattle({ rival, skill: { easy: 0, medium: 0.5, hard: 1 }[level], level: { easy: 0, medium: 1, hard: 2 }[level], difficulty: level }, `${title(level)} CPU`);
   const rivalList = () => popTo('versus', 'Vs. CPU', title(level)), versusCpu = () => (alone() ? chooseRival() : chooseHero(rivalList, chooseRival));
   function tellAbility(el, id, facing = false) { const a = abilityOf(id), b = document.createElement('b'); el.hidden = !a; if (a) { b.textContent = a.name; el.replaceChildren(b, ` ${facing ? a.against : a.about}`); } }
   const nameplate = (el, c) => el.replaceChildren(c.name + ' ', Object.assign(document.createElement('span'), { textContent: c.animal }));
@@ -504,11 +504,10 @@ export function createApp() {
   function lobby() {
     kind = 'player'; hero = mine; app.mode = 'menu'; app.match = null; show('lobby');
     if (online?.live) return connected();
-    offline(); if (direct || server) connect(server);
+    offline(direct || server ? 'Connecting' : undefined); if (direct || server) connect(server);
   }
-  // Nobody to link up with yet. Quick match works all the same, see src/net/standin.js.
   const lobbies = (on) => { for (const el of $('connected').querySelectorAll('#open,#openQuiet,#byCode :is(input,button)')) el.disabled = !on; };
-  function offline() { lobbies(false); note('Lobbies are not open yet. Quick match is.'); $('lobbies').replaceChildren(Object.assign(document.createElement('p'), { textContent: 'Coming later.' })); $('quick').focus({ preventScroll: true }); fit(); }
+  function offline(why = server ? 'Could not reach the online server. Check your internet connection.' : 'Online play is not open yet.') { lobbies(false); note(why); $('lobbies').replaceChildren(); $('quick').focus({ preventScroll: true }); fit(); }
   function connected() { lobbies(true); note(direct ? 'Your friend needs this page open on their device too.' : ''); paintLobbies([]); online.browse(); $('open').focus({ preventScroll: true }); fit(); }
 
   let attempt = 0;
@@ -556,7 +555,11 @@ export function createApp() {
   $('byCode').onsubmit = (e) => { e.preventDefault(); const c = $('code').value.trim(); if (c) online?.join(c, myLook()); };
   $('open').onclick = () => online?.openLobby(myLook()); $('openQuiet').onclick = () => online?.openLobby(myLook(), false);
   $('quick').onclick = () => swapTo(() => (alone() ? quickMatch() : chooseHero(lobby, quickMatch, true)));
-  function quickMatch() { choosing = null; wait('Finding a match'); $('waitText').textContent = 'Looking for a player near your rank'; if (!online?.live || online.rated === false) { hangUp(); online = new StandIn({ on: { status: (t) => { $('waitText').textContent = t; audio.play('bank', { chain: 3 }); }, start: startOnline, end: (m) => { serverResult = m; } } }); } online.queue(myLook()); }
+  function quickMatch() {
+    choosing = null; wait('Finding a match');
+    if (!online?.live || online.rated === false) { $('waitTitle').textContent = 'No players right now'; return offerCpu('Quick match needs the online server. You can play a CPU in the meantime.'); }
+    online.queue(myLook()); lonely = setTimeout(() => offerCpu('Nobody near your rating is looking yet. Keep waiting, or play a CPU.'), 15000);
+  }
   // The lobby itself: the two of you, the score so far, and Ready. The match starts when both are.
   function showRoom() { app.mode = 'menu'; app.match = null; hero = mine; audio.setSong('menu', 0); show('room'); paintRoom(); ($('roomReady').disabled ? $('roomPick') : $('roomReady')).focus({ preventScroll: true }); }
   function paintRoom() {
@@ -570,12 +573,19 @@ export function createApp() {
     });
     $('roomNote').textContent = !foe ? (r.open ? 'Anyone can join from the list, or give a friend the code.' : 'Only people with the code can join.') : me.ready ? `Waiting for ${foe.name}.` : foe.ready ? `${foe.name} is ready when you are.` : 'The match starts when both of you are ready.';
     $('roomReady').textContent = me.ready ? 'Not ready' : 'Ready'; $('roomReady').disabled = !foe; $('roomPick').disabled = me.ready; $('roomInvite').hidden = !online?.invite;
+    blockButton('roomBlock', foe?.name);
     if (had && foe) $('roomReady').focus({ preventScroll: true }); else if (!$('room').contains(document.activeElement) || document.activeElement.disabled) $(foe ? 'roomReady' : 'roomPick').focus({ preventScroll: true }); fit();
   }
   $('roomReady').onclick = () => online?.ready(!place.players[place.side].ready);
+  // Reports the other player's name and keeps the two apart from now on. It takes two presses.
+  function blockButton(id, name) { const b = $(id); b.hidden = !name || !online?.block; b.textContent = `Report and block ${name}`; b.onclick = () => { b.textContent = 'Press again to confirm'; b.onclick = () => { online?.block(); place = null; lobby(); note(`You will not meet ${name} again.`); }; }; }
   $('roomInvite').onclick = () => online?.invite();
   $('roomPick').onclick = () => chooseHero(() => showRoom(), () => { online?.update(myLook()); showRoom(); }, true);
-  function wait(t) { $('waitTitle').textContent = t; $('waitText').textContent = ''; show('waiting'); }
+  // Nobody is ever passed off as a player: with no one around, a CPU is offered by that name.
+  let lonely = 0;
+  function wait(t) { $('waitTitle').textContent = t; $('waitText').textContent = ''; offerCpu(''); show('waiting'); }
+  function offerCpu(why) { clearTimeout(lonely); $('waitHint').textContent = why; $('waitHint').hidden = $('waitCpu').hidden = !why; if (app.screen === 'waiting') fit(); }
+  $('waitCpu').onclick = () => swapTo(() => { online?.leave(); kind = 'cpu'; hero = mine; level = ['easy', 'medium', 'hard'][Math.min(2, Math.floor(rankOf(progress.rank).index / 8))]; const others = PLAYABLE.filter((c) => c.id !== hero); rival = others[Math.floor(Math.random() * others.length)].id; fightCpu(); });
   function stopWaiting() { online?.leave(); lobby(); }
   $('cancelWait').onclick = stopWaiting;
 
@@ -652,6 +662,7 @@ export function createApp() {
           : ['Rematch', 'Change rival', () => startBattle(current, current.heading), chooseRival];
     $('again').textContent = a; $('toMenu').textContent = b; $('again').onclick = go; $('toMenu').onclick = leave;
     $('backMenu').hidden = leave === toTitle; // the other button already leads out
+    blockButton('block', wasOnline && app.names[1 - app.side]);
     $('starShow').hidden = (m.winner === 'draw' && kind !== 'blitz') || verdict === 'Connection lost' || verdict === 'Match cancelled'; $('starShow').ariaLabel = `${got} of 3 stars`;
     $('rankRow').hidden = !rank; $('rankRow').classList.remove('up'); $('rankRow').querySelector('small').textContent = '';
     $('result').classList.toggle('lost', !won); award = { won: !!won, got, rank, down: 0, step: rank ? paintRank($('rankRow'), rank[0], rank[1], 0) : 0, done: false };

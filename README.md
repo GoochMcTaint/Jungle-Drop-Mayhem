@@ -199,8 +199,6 @@ The screens use one of two clients with the same methods and callbacks:
 
 - `src/net/client.js` talks to the match server. One computer runs `npm run server` and everyone connects to it on port 8080.
   A permanent address goes in `src/client/settings.js`. The lobby pages say "not open yet" until there is one.
-- `src/net/standin.js` is a placeholder: while neither is connected, quick match plays a CPU that passes for a player.
-  Remove it before release.
 - `src/net/room.js` links two players directly, with no server. It is what the claude.ai page uses.
 
 ### For a Steam release
@@ -215,21 +213,25 @@ Steam version should also leave out `desktop/update.cjs`.
 ### Hosted server
 
 `npm run build:server` writes `dist/install-server.sh`: the match server and the browser version of the game in one
-file. On a fresh Debian 13 server:
+file. On a fresh Debian 13 server, once a web address points at it:
 
     scp install-server.sh root@SERVER_IP:
-    ssh root@SERVER_IP bash install-server.sh
+    ssh root@SERVER_IP bash install-server.sh play.example.com
 
-Run the same two commands to update; ratings are kept in `/var/lib/stack-attack`. Put `ws://SERVER_IP:8080` in
-`src/client/settings.js` before building the desktop game so players never type an address. Logs:
+Run the same two commands to update; ratings are kept in `/var/lib/stack-attack`. Put `wss://play.example.com` in
+`src/client/settings.js` before building the games. Logs:
 `journalctl -u stack-attack`. Update the server and the game together whenever `PROTOCOL` changes.
 
-Lobby matches are friendly and unrated. CPUs never appear in lobbies or quick match. Quick match pairs players by rating, starting at 75 points either way and widening the
+Lobby matches are friendly and unrated. CPUs never appear in lobbies or quick match: with nobody around, quick match offers a CPU match and calls it that. Quick match pairs players by rating, starting at 75 points either way and widening the
 longer you wait. Only button presses cross the network: both players and the server run the same match, and the
 server decides the winner. Raise `PROTOCOL` in `src/net/protocol.js` whenever game rules change.
 
-Before a public launch it still needs real accounts, hosting with TLS (`wss://`), a database in place of
-`ratings.json` (replace `FileStore`), reconnecting after a dropped connection, and defence against bots.
+Names are the only thing players write that others see. `server/names.js` turns rude ones into "Player". Anyone can report
+and block the other player in a lobby or after a match: the two never meet again, and three different reports take the
+name away. Players not seen for a year are forgotten.
+
+For a big audience it would still need a database in place of `ratings.json` (replace `FileStore`), reconnecting after a
+dropped connection, and defence against bots.
 
 ## Themes
 

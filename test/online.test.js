@@ -8,6 +8,8 @@ import { startServer } from '../server/server.js';
 import { Hub } from '../server/hub.js';
 import { PROTOCOL } from '../src/net/protocol.js';
 import { OnlineClient } from '../src/net/client.js';
+import { cleanName } from '../server/names.js';
+import { RatingStore } from '../server/ratings.js';
 import { Bot } from '../src/ai/bot.js';
 
 globalThis.WebSocket ??= WS; // Node 20
@@ -119,4 +121,23 @@ test('server: drops floods and too many connections from one address', { timeout
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(open.filter((w) => !w.gone).length, 16);
   s.close();
+});
+
+test('names: rude ones become Player, honest ones stay', () => {
+  for (const n of ['Knight', 'Scunthorpe', 'Dickens', 'Essex', 'Ignazio', 'Yoshitaka', 'Cassie', 'Nana Jo', 'José', 'Мария', 'Kiwi77', 'maple_', "O'Neil", 'Raccoon', 'Night Owl', 'Hancock', 'Title']) assert.equal(cleanName(n), n);
+  for (const n of ['fuck', 'FUUUCK you', 's.h.i.t', '5H1T', 'sh!t', 'N1gger', 'big dick', 'h1tler88', 'a s s', '', '   ', '<>', undefined, 7]) assert.equal(cleanName(n), 'Player', String(n));
+  assert.equal(cleanName('  a\u202Eb<script>  c '), 'abscript c'); assert.equal(cleanName('x'.repeat(40)).length, 16);
+});
+
+test('blocking keeps two players apart, and enough reports take a name away', () => {
+  const hub = new Hub(), last = {}, look = { char: 'pip' };
+  const join = (id, token) => { const c = hub.connect((m) => { (last[id] ||= {})[m.t] = m; }, () => {}); c.message({ t: 'hello', v: PROTOCOL, name: id, token }); return c; };
+  const a = join('Ann'), b = join('Bea'), code = () => last.Ann.room.room.code;
+  a.message({ t: 'open', look }); b.message({ t: 'browse' }); assert.equal(last.Bea.lobbies.list.length, 1); b.message({ t: 'join', code: code(), look });
+  b.message({ t: 'block' }); assert.equal(last.Ann.room.room.players[1], null, 'left the lobby'); assert.equal(last.Bea.lobbies.list.length, 0);
+  b.message({ t: 'join', code: code(), look }); assert.match(last.Bea.error.text, /no longer open/);
+  a.message({ t: 'queue', look }); b.message({ t: 'queue', look }); hub.tick(Date.now() + 1e6); assert.ok(!last.Ann.start);
+  const c = join('Cid'); c.message({ t: 'queue', look }); hub.tick(Date.now() + 1e6); assert.ok(last.Cid.start, 'others still meet'); assert.ok(!JSON.stringify(last.Cid.start).includes(last.Ann.welcome.token), 'the token stays secret');
+  for (const id of ['Dot', 'Eve']) { const d = join(id); a.message({ t: 'leave' }); a.message({ t: 'open', look }); d.message({ t: 'join', code: code(), look }); d.message({ t: 'block' }); }
+  assert.equal(hub.store.login(last.Ann.welcome.token, 'Ann').name, 'Player');
 });

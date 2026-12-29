@@ -30,6 +30,16 @@ look for them. The save folder and other internal ids also keep the old name, so
 **That key never goes in this repository, which is public**: whoever has it can make updates that phones accept as ours.
 The signed app is built in a private repository instead.
 
+There are two Android versions of the same game. `Extras.java` holds what they do not share:
+
+- **From GitHub** (`android/github`, built by `android/build.sh`, id `game.droprumble`): updates itself with the button in Options.
+- **Google Play** (`android/play`, built by Gradle, id `game.jungledropmayhem`): updated by Play, and has ads. Play allows neither the
+  button nor its install permission. When an ad may show is in `src/client/ads.js`. Without `ADMOB_APP` and
+  `ADMOB_INTERSTITIAL` it shows Google's test ads. Never tap real ads yourself: Google closes accounts for that.
+
+`PRIVACY.md` is the privacy policy both the store page and Options link to. Change it whenever the game starts to keep or send
+anything new, along with the Data safety answers in the Play Console. The store texts and pictures are in `android/play/store`.
+
 ## Steam Deck
 
 In Desktop Mode, run this in Konsole. It downloads the newest release to `~/Applications` and adds it to Steam:
@@ -38,7 +48,7 @@ In Desktop Mode, run this in Konsole. It downloads the newest release to `~/Appl
 
 After that, Options has a **Check for updates** button (`desktop/update.cjs`) that replaces the file and restarts the game.
 
-The game opens fullscreen on a Deck; elsewhere use `--fullscreen` or F11. The Windows version has no update button yet.
+The game opens fullscreen on a Deck; elsewhere use `--fullscreen` or F11.
 
 ## Controls
 

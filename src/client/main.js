@@ -712,8 +712,11 @@ export function createApp() {
   // Starting over, as if the game had never been opened here.
   $('wipe').onclick = () => show('wiping');
   $('wipeNow').onclick = () => {
+    const token = load('token', null), again = () => location.reload(); hangUp();
     try { for (const k of Object.keys(localStorage)) if (k.startsWith(STORE)) localStorage.removeItem(k); } catch { /* nothing was stored */ }
-    globalThis.desktop?.saved?.(); location.reload();
+    globalThis.desktop?.saved?.(); if (!server || !token) return again();
+    $('wipeNow').disabled = true; setTimeout(again, 3000); // the online server forgets this player too
+    try { const c = new OnlineClient(server, { token, on: { welcome: () => c.forget(), closed: again } }); } catch { again(); }
   };
 
   // ---- the Powers page ---------------------------------------------------

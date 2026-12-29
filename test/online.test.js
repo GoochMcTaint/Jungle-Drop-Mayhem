@@ -141,3 +141,9 @@ test('blocking keeps two players apart, and enough reports take a name away', ()
   for (const id of ['Dot', 'Eve']) { const d = join(id); a.message({ t: 'leave' }); a.message({ t: 'open', look }); d.message({ t: 'join', code: code(), look }); d.message({ t: 'block' }); }
   assert.equal(hub.store.login(last.Ann.welcome.token, 'Ann').name, 'Player');
 });
+
+test('a reset erases the player from the server', () => {
+  const hub = new Hub(), a = hub.connect((m) => { if (m.t === 'welcome') token = m.token; }, () => a.closed()); let token;
+  a.message({ t: 'hello', v: PROTOCOL, name: 'Ann' }); hub.store.players.get(token).games = 3; a.message({ t: 'forget' });
+  assert.equal(hub.store.players.size, 0); assert.equal(hub.online.size, 0);
+});

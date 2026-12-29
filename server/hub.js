@@ -38,6 +38,7 @@ export class Hub {
     if (m.t === 'in') return c.room?.input(c.side, m.f, m.b, Date.now());
     if (m.t === 'hash') return c.room?.hash(c.side, m.f, m.h);
     if (c.room) { if (m.t === 'leave') { const { room, side } = c; this.idle(c); room.leave(side); } return; }
+    if (m.t === 'forget') { const { token } = c.player; this.store.forget(token); this.store.save(); return c.close(); } // Reset all game data
     if (m.t === 'browse') { c.browsing = true; return c.send(this.list(c)); }
     if (m.t === 'leave') return this.idle(c);
     const l = c.lobby;

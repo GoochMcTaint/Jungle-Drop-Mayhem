@@ -22,6 +22,7 @@ export class OnlineClient {
   update(look) { this.send({ t: 'look', look }); }
   ready(on) { this.send({ t: 'ready', on }); }
   queue(look) { this.send({ t: 'queue', look }); }
+  forget() { this.send({ t: 'forget' }); } // erases this player from the server
   leave() { this.send({ t: 'leave' }); }
   block() { this.send({ t: 'block' }); } // whoever is in the lobby, or was in the last match
   close() { this.on = {}; this.ws.close(); }

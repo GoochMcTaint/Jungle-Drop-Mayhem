@@ -18,7 +18,7 @@ else
 fi
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; mkdir "$out/assets" "$out/classes" "$out/dex"
 cp dist/jungle-drop-mayhem.html "$out/assets/index.html"
-javac -nowarn -source 8 -target 8 -bootclasspath "$platform" -d "$out/classes" $(find android/java -name '*.java') 2> "$out/log" || { cat "$out/log"; exit 1; }
+javac -nowarn -source 8 -target 8 -bootclasspath "$platform" -d "$out/classes" $(find android/java android/github -name '*.java') 2> "$out/log" || { cat "$out/log"; exit 1; }
 dex "$out/dex" "$out/classes"
 aapt package -f -M android/AndroidManifest.xml -S android/res -A "$out/assets" -I "$platform" --version-name "$version" --version-code "$code" -0 arsc -F "$out/raw.apk" "$out/dex"
 zipalign -f 4 "$out/raw.apk" "$out/aligned.apk"

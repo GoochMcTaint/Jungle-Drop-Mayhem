@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Google Play version. No install permission: Play updates it. Built by build.gradle, see README.md -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!-- appCategory: games may stay upright on tablets. enableOnBackInvokedCallback: the back button goes to the page, as it always did -->
+  <application android:label="Jungle Drop Mayhem" android:icon="@mipmap/icon" android:theme="@style/Game" android:hardwareAccelerated="true" android:allowBackup="true"
+    android:appCategory="game" android:enableOnBackInvokedCallback="false">
+    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${admobApp}" />
+    <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:launchMode="singleTask"
+      android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode">
+      <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+    </activity>
+    <activity android:name=".Restart" android:exported="false" android:process=":restart" />
+  </application>
+</manifest>

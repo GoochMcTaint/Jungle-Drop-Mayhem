@@ -39,7 +39,8 @@ import { POWER_LOOK } from './sprites.js';
 import { pixelPower, pixelPerk, pixelStar, pixelRank, pixelGlyph } from './icons.js';
 import { paintStars, landed, showTime } from './starshow.js';
 import { endingOf, paintEnding } from './ending.js';
-import { SERVER_URL } from './settings.js';
+import { SERVER_URL, PRIVACY_URL } from './settings.js';
+import { adDue } from './ads.js';
 
 const $ = (id) => document.getElementById(id);
 const all = (q) => [...document.querySelectorAll(q)];
@@ -93,7 +94,7 @@ export function createApp() {
 
   function show(id) {
     popIn(0, false); unpick();
-    app.screen = id; shownAt = performance.now(); if (id !== 'result') tell(); // leaving before the news was told
+    app.screen = id; shownAt = performance.now(); if (id === 'options' && globalThis.DroidAds) $('adChoices').hidden = !DroidAds.asks(); if (id !== 'result') tell(); // leaving before the news was told
     $('panel').hidden = !id;
     for (const s of $('panel').children) s.hidden = s.id !== id;
     input.clear(); view.peeking = false; if (!id) { document.activeElement?.blur(); return; }
@@ -113,6 +114,7 @@ export function createApp() {
     const b = e.target.closest('button'); if (!b) return;
     if ('ask' in b.dataset && !b.passing && !b.classList.contains('picked')) { e.stopPropagation(); e.preventDefault(); unpick(); b.classList.add('picked'); b.focus({ preventScroll: true }); audio.play('click'); return fit(); } // the first tap explains, the second goes ahead
     if (app.screen === 'result' && tell()) { award.done = true; e.stopPropagation(); e.preventDefault(); return; } // the prizes first, then on with it
+    if (app.screen === 'result' && adBreak && b.id !== 'block') { const now = adBreak; adBreak = null; if (adDue({ ...now, last: load('lastAd', 0), now: Date.now() }) && globalThis.DroidAds?.ready()) { e.stopPropagation(); e.preventDefault(); globalThis.adDone = (shown) => { if (shown) save('lastAd', Date.now()); b.click(); }; return DroidAds.show(); } } // then on to where the button leads
     if (curtain.busy && !b.passing) { e.stopPropagation(); e.preventDefault(); return; }
     if (b.passing || curtain.calm || !b.matches(SCENE) || (b.id === 'quit' && kind === 'run' && !quitting) || (b.id === 'ready') || (b.closest('#perkCards') && performance.now() - shownAt < 350)) return;
     e.stopPropagation(); e.preventDefault(); audio.play('click'); swapTo(() => { b.passing = true; b.click(); b.passing = false; });
@@ -662,6 +664,7 @@ export function createApp() {
           : ['Rematch', 'Change rival', () => startBattle(current, current.heading), chooseRival];
     $('again').textContent = a; $('toMenu').textContent = b; $('again').onclick = go; $('toMenu').onclick = leave;
     $('backMenu').hidden = leave === toTitle; // the other button already leads out
+    adBreak = { mode: wasOnline || kind === 'cpu' ? 'versus' : kind, won, boss: kind === 'campaign' ? campaign.stage === STAGES - 1 : kind === 'run' && end === 'perk' && run.round === ROUNDS - 1 };
     blockButton('block', wasOnline && app.names[1 - app.side]);
     $('starShow').hidden = (m.winner === 'draw' && kind !== 'blitz') || verdict === 'Connection lost' || verdict === 'Match cancelled'; $('starShow').ariaLabel = `${got} of 3 stars`;
     $('rankRow').hidden = !rank; $('rankRow').classList.remove('up'); $('rankRow').querySelector('small').textContent = '';
@@ -670,6 +673,7 @@ export function createApp() {
   }
   // The stars land, then the rank counts up, then anything unlocked is announced.
   $('backMenu').onclick = () => { toTitle(); show('modes'); };
+  let adBreak = null; // what was just played, until an ad had its chance to follow it, see ads.js
   let award = null, news = progress.met < progress.played; // news: something may have been earned that has not been told
   function tell() { if (!news) return false; news = false; return earned(); }
   function paintAward(now) {
@@ -703,6 +707,7 @@ export function createApp() {
   }
   const openOptions = (from) => () => { optionsFrom = from; hands.open(); show('options'); if (hands.keyed) $('options').querySelector('input').focus({ preventScroll: true }); };
 
+  if (globalThis.DroidAds) { $('adInfo').hidden = false; $('policy').onclick = () => DroidAds.open(PRIVACY_URL); $('adChoices').onclick = () => DroidAds.choices(); }
   $('version').textContent = VERSION; updater($, () => fit());
   // Starting over, as if the game had never been opened here.
   $('wipe').onclick = () => show('wiping');

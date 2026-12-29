@@ -1,0 +1,41 @@
+// The Google Play version:  npm run build && cd android/play && gradle bundleRelease
+// ADMOB_APP and ADMOB_INTERSTITIAL: from the AdMob account. Without them it shows Google's test ads, which earn nothing.
+// KEYSTORE, KEYSTORE_PASS, KEY_ALIAS: the upload key. It is never in this repository, which is public.
+plugins { id 'com.android.application' version '8.13.0' }
+
+def pack = new groovy.json.JsonSlurper().parse(file('../../package.json')), v = pack.version.split(/\./)*.toInteger()
+def env = { name, other -> System.getenv(name) ?: other }
+
+android {
+  namespace 'game.droprumble' // of the code only. Players and Google see applicationId, which can never change once published
+  compileSdk 36
+  defaultConfig {
+    applicationId 'game.jungledropmayhem'
+    minSdk 24
+    targetSdk 36
+    versionName pack.version
+    versionCode v[0] * 10000 + v[1] * 100 + v[2]
+    manifestPlaceholders = [admobApp: env('ADMOB_APP', 'ca-app-pub-3940256099942544~3347511713')]
+    buildConfigField 'String', 'INTERSTITIAL', '"' + env('ADMOB_INTERSTITIAL', 'ca-app-pub-3940256099942544/1033173712') + '"'
+  }
+  buildFeatures { buildConfig true }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  sourceSets.main {
+    manifest.srcFile 'AndroidManifest.xml'
+    java.srcDirs = ['../java', 'java']
+    res.srcDirs = ['../res']
+    assets.srcDirs = [layout.buildDirectory.dir('page')]
+  }
+  if (System.getenv('KEYSTORE')) {
+    signingConfigs { upload { storeFile file(System.getenv('KEYSTORE')); storePassword System.getenv('KEYSTORE_PASS'); keyAlias System.getenv('KEY_ALIAS'); keyPassword System.getenv('KEYSTORE_PASS') } }
+    buildTypes.release.signingConfig signingConfigs.upload
+  }
+}
+
+dependencies {
+  implementation 'com.google.android.gms:play-services-ads:25.5.0'
+  implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
+}
+
+tasks.register('page', Copy) { from '../../dist/jungle-drop-mayhem.html'; into layout.buildDirectory.dir('page'); rename { 'index.html' } }
+tasks.named('preBuild') { dependsOn 'page' }

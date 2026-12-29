@@ -130,10 +130,10 @@ export async function newApk(current, fetch = globalThis.fetch) {
   return version && n(version) > n(/(\d+)\.(\d+)\.(\d+)/.exec(current)) ? { version: version[0], size } : {};
 }
 function phoneUpdates(current) {
-  if (!globalThis.Droid) return null;
+  if (!globalThis.DroidUpdate) return null;
   let progress = () => {}, done = null;
   globalThis.droidUpdate = (percent, error) => { if (percent < 0) done?.({ error }); else if (percent > 100) done?.({}); else progress(percent); };
-  return { check: () => newApk(current), get: () => new Promise((ok) => { done = ok; Droid.update(); }), onProgress: (f) => { progress = f; } };
+  return { check: () => newApk(current), get: () => new Promise((ok) => { done = ok; DroidUpdate.update(); }), onProgress: (f) => { progress = f; } };
 }
 export function updater($, fit) {
   const updates = globalThis.desktop?.update || phoneUpdates($('version').textContent); if (!updates) return;

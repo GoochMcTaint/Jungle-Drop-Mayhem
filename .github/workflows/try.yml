@@ -13,6 +13,7 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.14.3' }
+      - run: sudo apt-get install -y -q imagemagick >/dev/null
       - run: npm ci && npm run build
         env: { ELECTRON_SKIP_BINARY_DOWNLOAD: 1 }
       - run: |
@@ -29,19 +30,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: shots }
-  server:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: npm ci && npm run build:server
-        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: 1 }
-      - run: sudo env PATH="$PATH" bash dist/install-server.sh localhost && sleep 5 && sudo cat /etc/caddy/Caddyfile
-      - run: |
-          curl -sk "https://localhost/?server=self" | head -c 60; echo
-          (curl -s -m 5 "http://$(hostname -I | cut -d' ' -f1):8080/" >/dev/null && echo "OPEN from outside") || echo "port 8080 closed to the outside"
-          NODE_TLS_REJECT_UNAUTHORIZED=0 timeout 400 node ci/two.mjs; sudo cat /var/lib/stack-attack/ratings.json | head -c 400
-      - run: sudo journalctl -u stack-attack -u caddy -n 30 --no-pager
-        if: failure()

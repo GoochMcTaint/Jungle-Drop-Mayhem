@@ -1,0 +1,4 @@
+// cdp.mjs <port>: runs JavaScript in the page and prints what comes back
+export async function page(port) { for (let i = 0; i < 60; i++) { try { const l = await (await fetch(`http://127.0.0.1:${port}/json`)).json(), p = l.find((q) => q.type === 'page' && /jungle|index/.test(q.url)); if (p) return p; } catch {} await new Promise((r) => setTimeout(r, 1000)); } throw new Error('no page'); }
+export async function run(port, expression, ms = 180000) { const p = await page(port), ws = new WebSocket(p.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  const out = new Promise((r, j) => { ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result?.result?.value ?? d); }; setTimeout(() => r('no answer'), ms); }); ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true, userGesture: true } })); const v = await out; ws.close(); return v; }

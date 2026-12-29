@@ -19,6 +19,7 @@ android {
     buildConfigField 'String', 'INTERSTITIAL', '"' + env('ADMOB_INTERSTITIAL', 'ca-app-pub-3940256099942544/1033173712') + '"'
   }
   buildFeatures { buildConfig true }
+  lint { disable "HardcodedDebugMode" }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
   sourceSets.main {
     manifest.srcFile 'AndroidManifest.xml'

@@ -40,7 +40,7 @@ test('page lobby: join by code, get ready, play, and stay together with the scor
   assert.deepEqual([a.starts[0].opponent, b.starts[0].opponent], ['Bo', 'Ann']); assert.deepEqual(b.starts[0].chars, ['jinx', 'pip']);
   assert.deepEqual([a.starts[0].wear, b.starts[0].wear], [[['redcap'], ['shades']], [['redcap'], ['shades']]]);
   drive(a, 'hard'); drive(b, 0); await until(() => a.ends.length && b.ends.length, 100000); clearInterval(a.loop); clearInterval(b.loop);
-  assert.equal(a.ends[0].reason, 'topout'); assert.equal(a.ends[0].winner, b.ends[0].winner); assert.equal(a.c.session.match.hash(), b.c.session.match.hash());
+  assert.equal(a.ends[0].reason, 'topout'); assert.equal(a.ends[0].winner, b.ends[0].winner); const lost = 1 - a.ends[0].winner; assert.equal(a.c.session.match.boards[lost].hash(1), b.c.session.match.boards[lost].hash(1)); // the winner's may be a few ticks further on one side
   const score = [0, 1].map((i) => +(a.ends[0].winner === i)); await until(() => `${b.room.score}` === `${score}`); await until(() => b.room.players.every((p) => !p.ready)); assert.equal(a.starts.length, 1, 'no second match until both are ready again');
   b.c.update(look('zuzu')); await until(() => a.room.players[1].char === 'zuzu'); a.c.ready(true); b.c.ready(true); await until(() => a.starts.length === 2 && b.starts.length === 2); assert.deepEqual(a.starts[1].chars, ['jinx', 'zuzu']);
   b.c.close(); await until(() => a.ends.length === 2); assert.deepEqual(a.ends[1], { winner: 0, reason: 'left', rated: false }); await until(() => !a.room.players[1]);

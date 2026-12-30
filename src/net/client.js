@@ -44,10 +44,11 @@ export class OnlineClient {
       case 'searching': this.on.status?.(`Looking for a player rated near ${m.rating} (within ${m.range})`); break;
       case 'start':
         this.out = [];
-        this.session = new LockstepSession({ seed: m.seed, side: m.side, delay: m.delay, chars: m.chars, send: (x) => this.relay(x) });
+        this.session = new LockstepSession({ seed: m.seed, side: m.side, chars: m.chars, send: (x) => this.relay(x) });
         this.session.done = () => this.flush(); // the others need the last buttons to see how it ended
         this.on.start?.(this.session, m);
         break;
+      case 'lag': this.session?.remoteLag(m.n); break;
       case 'end': this.on.end?.(m); break;
     }
   }

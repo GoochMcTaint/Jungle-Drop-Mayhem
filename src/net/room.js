@@ -20,7 +20,7 @@ import { weirdport } from './weirdport.js';
 // Presence:
 //   l: my lobby  { v, code, open, name, look, ready, guest: who is in it, score, n: matches played }
 //   j: the lobby I am in or asking for  { to, code, name, look, ready, ok: the match I am set for }
-//   o: host: about to start { to, code, n }          m: match { to, code, n, seed, delay, chars, wear, names, timing }
+//   o: host: about to start { to, code, n }          m: match { to, code, n, seed, chars, wear, names, timing }
 //   g: game { id, a: frames received, s: first frame, i: inputs in hex, h: [tick, hash], left }
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const random = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
@@ -103,7 +103,7 @@ export class RoomClient {
     show(others.map((p) => p.presence.l).filter((l) => l?.v === PROTOCOL && l.open && !l.guest && /^[A-Z]{4}$/.test(l.code) && cleanLook(l.look)).map(entry));
   }
 
-  // Host: seat the first person who asks. Once both are ready, time the round trip and start.
+  // Host: seat the first person who asks. Once both are ready, make sure they still answer, and start.
   asHost(others) {
     const l = this.mine, asks = (p) => p?.presence.j?.to === this.me && p.presence.j.code === l.code && cleanLook(p.presence.j.look), now = this.now();
     let p = others.find((q) => q.peer === l.guest);
@@ -114,10 +114,9 @@ export class RoomClient {
     if (!l.ready || !j.ready) { if (this.starting) { this.starting = null; this.say({ o: null }); } return; }
     if (!this.starting) { this.starting = now; return this.say({ o: { to: p.peer, code: l.code, n: l.n } }); }
     if (j.ok !== l.n) return;
-    const oneWay = (now - this.starting) / 2, look = cleanLook(j.look); this.starting = null;
+    const look = cleanLook(j.look); this.starting = null;
     const m = {
       to: p.peer, code: l.code, n: l.n, seed: random(2 ** 31), timing: RULES.timing,
-      delay: Math.max(6, Math.min(24, Math.ceil(oneWay * 0.06) + 3)), // enough ticks to hide the trip
       chars: [l.look.char, look.char], wear: [l.look.wear, look.wear], names: [this.name, text(j.name, 16)],
     };
     this.say({ m, o: null }); this.host({ n: l.n + 1, ready: false });
@@ -139,11 +138,10 @@ export class RoomClient {
   }
 
   begin(side, peer, m) {
-    const delay = Math.max(1, Math.min(30, m.delay | 0));
-    this.game = { id: `${m.code}${m.seed}`, peer, side, out: [], first: delay + 1, seen: this.now(), moved: this.now(), got: delay, h: null };
+    this.game = { id: `${m.code}${m.seed}`, peer, side, out: [], first: 1, seen: this.now(), moved: this.now(), got: 0, h: null };
     const chars = m.chars.map((c) => (canPlay(c) ? c : 'pip'));
-    this.session = new LockstepSession({ seed: m.seed, side, delay, chars, send: (x) => {
-      if (x.t === 'in') { this.game.out.push(x.b); this.publish(); } else { this.game.h = [x.f, x.h]; (this.game.mine ||= new Map()).set(x.f, x.h); }
+    this.session = new LockstepSession({ seed: m.seed, side, chars, send: (x) => {
+      if (x.t === 'in') { this.game.out.push(x.b); this.publish(); } else if (x.t === 'lag') this.game.n = x.n; else { this.game.h = [x.f, x.h]; (this.game.mine ||= new Map()).set(x.f, x.h); }
     } });
     for (const b of this.session.match.boards) b.T = TIMINGS[m.timing] || TIMINGS.classic;
     if (side) this.guest({ ready: false, ok: -1 });
@@ -152,7 +150,7 @@ export class RoomClient {
   }
   publish() {
     const g = this.game;
-    this.say({ g: { id: g.id, a: g.got, s: g.first, i: g.out.map((b) => b.toString(16).padStart(4, '0')).join(''), h: g.h, ...(g.left && { left: true }) } });
+    this.say({ g: { id: g.id, a: g.got, s: g.first, i: g.out.map((b) => b.toString(16).padStart(4, '0')).join(''), h: g.h, n: g.n, ...(g.left && { left: true }) } });
   }
 
   play(p) {
@@ -166,6 +164,7 @@ export class RoomClient {
         if (f !== g.got + 1 || !(b >= 0 && b <= BTN_MASK)) break;
         this.session.remoteInput(f, b); g.got = f; g.moved = now;
       }
+      if (r.n !== g.n0) { g.n0 = r.n; this.session.remoteLag(r.n); }
       const drop = Math.min(g.out.length, (r.a | 0) - g.first + 1); // they have these
       if (drop > 0) { g.out.splice(0, drop); g.first += drop; }
       if (Array.isArray(r.h) && g.mine?.has(r.h[0]) && g.mine.get(r.h[0]) !== r.h[1]) return this.end('void', 'desync');

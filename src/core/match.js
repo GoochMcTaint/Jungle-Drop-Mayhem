@@ -1,5 +1,8 @@
 import { Board } from './board.js';
-import { POWERS, COUNTDOWN_TICKS, PETRIFY_MAX, PETRIFY_GAP, TICKS_PER_SECOND, BLITZ_STEP } from './config.js';
+import { POWERS, POWER_FLIGHT_TICKS, COUNTDOWN_TICKS, PETRIFY_MAX, PETRIFY_GAP, TICKS_PER_SECOND, BLITZ_STEP } from './config.js';
+
+export const AHEAD = POWER_FLIGHT_TICKS; // the shortest flight of all
+export const HASH_START = 2166136261;
 
 // A two-player match. Same seed + same inputs = same result everywhere, which is what
 // makes headless runs, replays, lockstep multiplayer and server verification work.
@@ -7,6 +10,7 @@ export class Match {
   constructor(seed, { level = 1, mods = null, petrify = false, blitz = null, abilities = null } = {}) {
     this.seed = seed | 0;
     this.tick = 0;
+    this.at = [0, 0]; // how far each board is, when they advance one at a time
     this.boards = [new Board(this.seed, level), new Board(this.seed, level)]; // same blocks for both: fair
     if (petrify) { this.boards[1].petrify = PETRIFY_MAX; this.boards[1].petrifyAt = COUNTDOWN_TICKS + PETRIFY_GAP; }
     if (mods) this.boards[0].setMods(mods); // Adventure perks, for the player only
@@ -23,16 +27,7 @@ export class Match {
     if (this.tick <= COUNTDOWN_TICKS) { a.stepFrozen(); b.stepFrozen(); return; }
     a.frozen = b.frozen = false;
     const fromA = a.step(bits0), fromB = b.step(bits1);
-    if (fromA) b.receive(fromA.w, fromA.h);
-    if (fromB) a.receive(fromB.w, fromB.h);
-    if (a.pushOut) b.shove(a.pushOut);
-    if (b.pushOut) a.shove(b.pushOut);
-    if (a.launch !== null) b.hitWith(a.launch);
-    if (b.launch !== null) a.hitWith(b.launch);
-    if (a.cast) b.strikeWith(a.cast);
-    if (b.cast) a.strikeWith(b.cast);
-    if (a.fooled !== null) backfire(a, b, a.fooled);
-    if (b.fooled !== null) backfire(b, a, b.fooled);
+    deliver(a, b, fromA); deliver(b, a, fromB);
     if (this.blitz) {
       if (a.dead || (this.blitz.seconds && this.left === 0)) { this.winner = 0; return; } // over. Nobody is compared with anybody
       if (this.clock % BLITZ_STEP === 0) for (const k of this.boards) { k.baseLevel++; if (this.clock % (BLITZ_STEP * 5) === 0) k.events.push({ type: 'faster' }); } // said once a minute
@@ -43,12 +38,26 @@ export class Match {
   get left() { return Math.max(0, this.blitz.seconds * TICKS_PER_SECOND - this.clock); } // ticks to go in a timed round
   get clock() { return Math.max(0, this.tick - COUNTDOWN_TICKS); } // play time
 
-  hash() {
-    return (this.boards[1].hash(this.boards[0].hash(2166136261 ^ this.tick)) >>> 0);
+  // One board alone, for playing online: it can run ahead of the other one by less than AHEAD ticks, because nothing that
+  // crosses over lands sooner than that. The result is the same as with step().
+  advance(i, bits) {
+    const b = this.boards[i], t = ++this.at[i];
+    if (t <= COUNTDOWN_TICKS) return b.stepFrozen();
+    b.frozen = false; deliver(b, this.boards[1 - i], b.step(bits));
   }
+
+  hash() { return Match.mix(...this.boards.map((b) => b.hash(HASH_START)), this.tick); }
+  static mix(h0, h1, tick) { return (Math.imul(h0 ^ tick, 16777619) ^ h1) >>> 0; }
 }
 
-// Zuzu tricked `from` into using a power-up for `to`: attacks turn around, and help goes to the other side.
-function backfire(from, to, kind) {
-  if (POWERS[kind] === 'bomb') to.bomb(); else if (POWERS[kind] === 'pinball') to.dropBall(); else from.hitWith(kind);
+// What a board just sent goes on its way to the other.
+function deliver(from, to, stone) {
+  const { tick, fooled } = from;
+  if (stone) to.receive(stone.w, stone.h, tick);
+  if (from.pushOut) to.shove(from.pushOut, tick);
+  if (from.launch !== null) to.hitWith(from.launch, tick);
+  if (from.cast) to.strikeWith(from.cast, tick);
+  if (fooled === null) return;
+  // Zuzu tricked `from` into using a power-up for the other side: attacks turn around, and help goes over there.
+  if (['bomb', 'pinball'].includes(POWERS[fooled])) to.hitWith(fooled, tick, { gift: true }); else from.hitWith(fooled, tick, { own: true });
 }

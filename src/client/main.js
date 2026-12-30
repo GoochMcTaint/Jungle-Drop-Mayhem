@@ -866,10 +866,12 @@ export function createApp() {
   const shell = globalThis.desktop || globalThis.Droid; $('exit').hidden = !shell; $('exit').onclick = () => shell.exit();
   document.addEventListener('visibilitychange', () => { audio.rest(document.hidden); if (document.hidden) away(); });
   // ---- the loop ----------------------------------------------------------
+  let counted = 0;
   function sounds(m) {
     soundEvents(audio, m, app.side, app.chars, !!app.both);
-    if (m.tick < COUNTDOWN_TICKS && m.tick % (COUNTDOWN_TICKS / 3) === 1) audio.play('count');
-    if (m.tick === COUNTDOWN_TICKS) audio.play('go');
+    const fresh = m.tick !== counted; counted = m.tick; // online, sometimes only the other board moves
+    if (fresh && m.tick < COUNTDOWN_TICKS && m.tick % (COUNTDOWN_TICKS / 3) === 1) audio.play('count');
+    if (fresh && m.tick === COUNTDOWN_TICKS) audio.play('go');
     if (m.winner !== null) { audio.setSong(null); const fell = m.boards.some((b, i) => view.falls(b, i, m)); if (fell) audio.play('collapse'); setTimeout(() => audio.play('slam'), 560); setTimeout(() => audio.play(m.winner === app.side || app.both ? 'win' : 'lose'), 900); const w = m.winner; if (typeof w === 'number' && !m.blitz) setTimeout(() => audio.voice(app.chars[w], { big: true, vol: 0.8 }), 1900); return; } // the winner calls out after the jingle
     if (m.tick <= COUNTDOWN_TICKS) return;
     if (m.blitz?.seconds && m.left <= 600 && m.left % 60 === 0) audio.play('count'); // the last ten seconds
@@ -882,9 +884,7 @@ export function createApp() {
   function tick() {
     const m = app.match;
     if (app.mode === 'online') {
-      const before = m.tick;
-      online?.session.step(input.bits());
-      if (m.tick === before && m.winner === null) return; // waiting for the other player
+      if (!online?.session.step(input.bits()) && m.winner === null) return; // waiting for the other player
     } else if (curtain.busy) return; // nobody plays behind the curtain
     else if (app.mode === 'play' && app.both) m.step(input.seat(0, m.boards[0]), input.seat(1, m.boards[1]));
     else if (app.mode === 'play') m.step(...app.bots.map((b, i) => (b ? b.update(m.boards[i]) : input.bits())));

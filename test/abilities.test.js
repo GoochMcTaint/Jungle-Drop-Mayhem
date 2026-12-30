@@ -45,7 +45,7 @@ test('Tricky: an attack comes back at its owner, and a helpful power-up helps th
   let [m, b, me] = hit('tricky'); assert.ok(b.tricked);
   b.held = power('freeze'); run(m, 1, 0, BTN.POWER); run(m, C.POWER_FLIGHT_TICKS + 1); assert.ok(b.freeze > 0); assert.equal(me.freeze, 0); assert.ok(!b.tricked); assert.equal(b.held, null);
   b.held = power('freeze'); run(m, 1, 0, BTN.POWER); run(m, C.POWER_FLIGHT_TICKS + 1); assert.ok(me.freeze > 0); // only once
-  [m, b, me] = hit('tricky'); b.held = power('pinball'); run(m, 1, 0, BTN.POWER); assert.ok(me.ball && !b.ball);
+  [m, b, me] = hit('tricky'); b.held = power('pinball'); run(m, 1, 0, BTN.POWER); run(m, C.POWER_FLIGHT_TICKS + 1); assert.ok(me.ball && !b.ball);
 });
 test('Flap Flap: blocks are blown about for 2 seconds, then settle without a match', () => {
   const [m, b] = hit('flap'), n = b.grid.flat().filter(Boolean).length; assert.ok(b.grid.flat().filter((k) => k?.wind && k.mix).length > 15);

@@ -35,11 +35,7 @@ export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, lim
     if (count > limit.perAddress || wss.clients.size > limit.players) return ws.terminate();
     from.set(ip, count);
     ws.on('close', () => (from.get(ip) > 1 ? from.set(ip, from.get(ip) - 1) : from.delete(ip)));
-    ws.alive = true; 
-    const trips = []; let asked = 0; // the last few round trips. The middle one counts, so a single hiccup does not
-    ws.time = () => { asked = Date.now(); ws.ping(); };
-    ws.on('pong', () => { ws.alive = true; if (asked) { trips.push(Date.now() - asked); asked = 0; if (trips.length > 5) trips.shift(); c.ping([...trips].sort((a, b) => a - b)[trips.length >> 1]); } });
-    for (const at of [0, 700, 1400, 2100]) setTimeout(() => { if (ws.readyState === 1) ws.time(); }, at);
+    ws.alive = true;  ws.on('pong', () => { ws.alive = true; });
     let budget = limit.messagesPerSecond, at = Date.now();
     const c = hub.connect((msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); }, () => ws.close());
     ws.on('error', () => {});
@@ -51,7 +47,7 @@ export function startServer({ port = 8080, ratingsFile = null, tickMs = 500, lim
   });
   const timer = setInterval(() => hub.tick(), tickMs);
   // Drop players whose connection died without saying so.
-  const pulse = setInterval(() => { for (const s of wss.clients) { if (!s.alive) s.terminate(); else { s.alive = false; s.time?.(); } } }, 30000);
+  const pulse = setInterval(() => { for (const s of wss.clients) { if (!s.alive) s.terminate(); else { s.alive = false; s.ping(); } } }, 30000);
   pulse.unref();
 
   return new Promise((ok, fail) => {

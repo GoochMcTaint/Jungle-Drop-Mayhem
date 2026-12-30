@@ -1,53 +1,79 @@
-import { Match } from '../core/match.js';
+import { Match, AHEAD, HASH_START } from '../core/match.js';
 import { BTN } from '../core/config.js';
 import { abilitiesOf } from '../shared/abilities.js';
 
-export const INPUT_DELAY = 4; // ticks between pressing and acting, hides about 67 ms of latency
 export const HASH_EVERY = 60;
-const DELAY_MAX = 30, CALM = 300; // ticks
+const CALM = 300, SYNC = 120; // calls of step()
 
-// Deterministic lockstep: only inputs cross the network. Both sides (and the server)
-// run the same Match and advance a tick once both players' inputs for it are known.
+// Only buttons cross the network: both sides (and the server) play the same match from them.
+//
+// Your own board never waits for the network, so it answers at once. That works because everything one board sends the other is
+// in the air for at least AHEAD ticks: what the rival did in the last moment cannot matter yet. The rival's board is shown as far
+// as their buttons have come in, a little in the past. Only when they are AHEAD ticks behind does your board have to wait.
 export class LockstepSession {
-  constructor({ seed, side, send, delay = INPUT_DELAY, chars = [] }) {
+  constructor({ seed, side, send, chars = [] }) {
     this.match = new Match(seed, { abilities: abilitiesOf(chars) });
     this.side = side;
     this.send = send;
-    this.delay = this.start = delay;
-    this.reserve = 3; this.since = this.lost = 0; this.look();
-    this.inputs = [Array(delay).fill(0), Array(delay).fill(0)]; // index = tick - 1
+    this.inputs = [[], []]; // index = tick - 1
+    this.hashes = [new Map(), new Map()];
+    this.kept = 0; // a swap made while the board had to wait
+    this.reserve = 3; this.filling = true; this.since = this.calm = 0; // the rival's buttons arrive unevenly: some are kept back
+    this.calls = 0; this.slip = 0; // ticks to let pass, because this side is ahead of the other
   }
 
-  // Call 60 times a second with the local buttons. Returns the number of ticks simulated.
-  //
-  // The other side's buttons arrive unevenly, so a few ticks of them are kept in reserve; using them up at once would make
-  // the board stop and start. Time lost waiting is won back a tick now and then, once there is enough in reserve.
-  // When the reserve runs dry anyway, the connection is slower than thought: the delay grows. It shrinks again when all is calm.
+  // Call 60 times a second with the local buttons. Returns how many ticks were played, on either board.
   step(bits) {
-    const mine = this.inputs[this.side], theirs = this.inputs[1 - this.side], m = this.match;
+    const m = this.match, me = this.side, them = 1 - me, theirs = this.inputs[them];
     if (m.winner !== null) return 0;
-    // More than one is due when the delay has grown or a tick was gained. A swap must not happen twice, holding the raise button may.
-    for (let b = bits; mine.length <= m.tick + this.delay; b = bits & BTN.RAISE) { mine.push(b); this.send({ t: 'in', f: mine.length, b }); }
-    const spare = theirs.length - m.tick; this.calls++; this.least = Math.min(this.least, spare); this.since++;
-    if (spare < 1) this.dry++;
+    if (++this.calls % SYNC === 0) this.send({ t: 'lag', n: theirs.length - m.at[me] });
     let ran = 0;
-    const gain = this.lost > 0 && spare > this.reserve + 2 && this.since > 6 || spare > 30; // far behind, as after a pause: hurry
-    while (ran < (gain ? 2 : 1) && m.winner === null && m.tick < Math.min(mine.length, theirs.length)) {
-      m.step(this.inputs[0][m.tick], this.inputs[1][m.tick]);
-      ran++;
-      if (m.tick % HASH_EVERY === 0) this.send({ t: 'hash', f: m.tick, h: m.hash() });
+    if (!(bits & ~BTN.RAISE)) bits |= this.kept; else this.kept = 0;
+    const wait = this.slip > 0 && this.calls % 10 === 0;
+    if (wait) this.slip--;
+    if (!wait && !m.boards[me].dead && m.at[me] - m.at[them] < AHEAD) {
+      this.kept = 0; this.inputs[me].push(bits); this.send({ t: 'in', f: this.inputs[me].length, b: bits });
+      this.play(me, bits); m.tick = m.at[me]; ran++;
+    } else this.kept = bits & ~BTN.RAISE;
+
+    const lag = m.at[me] - m.at[them], more = Math.min(theirs.length, m.at[me]) - m.at[them], late = lag > AHEAD - 8;
+    this.since++; this.calm++;
+    if (more < 1 && lag > 0 && !this.filling) { this.filling = true; this.reserve = Math.min(8, this.reserve + 1); this.calm = 0; }
+    if (more > this.reserve || late) this.filling = false;
+    if (this.calm > CALM) { this.calm = 0; this.reserve = Math.max(2, this.reserve - 1); }
+    let n = this.filling || more < 1 ? 0 : late ? Math.min(more, 3) : more > this.reserve + 2 && this.since > 6 ? 2 : 1;
+    if (n > 1) this.since = 0;
+    for (; n > 0 && !m.boards[them].dead; n--) {
+      const before = m.boards[them].events; this.play(them, theirs[m.at[them]]); ran++;
+      if (this.twice) m.boards[them].events.unshift(...before); this.twice = true; // so none is missed by the picture
     }
-    if (!ran) this.lost++; else if (ran > 1) { this.since = 0; if (this.lost) this.lost--; }
-    if (this.dry > 2) { this.delay = Math.min(DELAY_MAX, this.delay + 2); this.reserve = Math.min(6, this.reserve + 1); this.look(); } else if (this.calls >= CALM) {
-      if (!this.dry && this.least > 3 && this.delay > this.start) this.delay--; this.look();
-    }
-    if (m.winner !== null) this.done?.();
+    this.twice = false;
+    this.judge();
     return ran;
   }
-  look() { this.calls = this.dry = 0; this.least = Infinity; }
+
+  play(i, bits) {
+    const m = this.match; m.advance(i, bits); const t = m.at[i];
+    if (t % HASH_EVERY) return;
+    this.hashes[i].set(t, m.boards[i].hash(HASH_START)); const [a, b] = this.hashes.map((h) => h.get(t));
+    if (a !== undefined && b !== undefined) { this.send({ t: 'hash', f: t, h: Match.mix(a, b, t) }); for (const h of this.hashes) h.delete(t); }
+  }
+
+  // Whoever goes over the top on an earlier tick has lost, however late the other side hears of it.
+  judge() {
+    const m = this.match, [a, b] = m.boards, [s, t] = m.at;
+    if (a.dead && b.dead) m.winner = s === t ? 'draw' : s < t ? 1 : 0;
+    else if (a.dead && t >= s) m.winner = 1; else if (b.dead && s >= t) m.winner = 0;
+    if (a.dead || b.dead) this.done?.();
+  }
 
   remoteInput(f, b) {
     const theirs = this.inputs[1 - this.side];
     if (f === theirs.length + 1) theirs.push(b);
+  }
+  // n: how far ahead of them we looked from over there. The trip takes equally long both ways, so the difference is who is ahead.
+  remoteLag(n) {
+    const lead = (n - (this.inputs[1 - this.side].length - this.match.at[this.side])) / 2;
+    if (Number.isFinite(lead)) this.slip = lead > 2 ? Math.min(12, Math.floor(lead)) : 0;
   }
 }

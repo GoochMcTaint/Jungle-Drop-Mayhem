@@ -126,11 +126,12 @@ export class Board {
     return Math.min(this.lives ? C.RISE_PERIODS.length - 1 : C.TOP_LEVEL, this.baseLevel + (this.lives ? 0 : Math.floor(this.tick / C.LEVEL_TICKS)));
   }
 
-  receive(w, h) {
+  // What comes from the other board carries the tick it was sent on, because online this board may be ahead of it, see lockstep.js.
+  receive(w, h, sent = this.tick) {
     if (this.wards > 0) { this.wards--; this.events.push({ type: 'perk', id: 'ward' }); return; }
     this.incoming.push({
       w: Math.min(w, C.GARBAGE_MAX_W), h: Math.min(h, C.GARBAGE_MAX_H),
-      at: this.tick + C.GARBAGE_DELAY_TICKS,
+      at: sent + C.GARBAGE_DELAY_TICKS,
     });
   }
 
@@ -248,7 +249,7 @@ export class Board {
     this.cast = this.ability;
     this.events.push({ type: 'ability', name: this.ability });
   }
-  strikeWith(name) { this.struck = { name, at: this.tick + C.ABILITY_FLIGHT_TICKS }; }
+  strikeWith(name, sent = this.tick) { this.struck = { name, at: sent + C.ABILITY_FLIGHT_TICKS }; }
   takeAbility() {
     if (this.shift > 0) { if (this.shift % C.SHIFT_EVERY === 0) { this.shuffle(); this.events.push({ type: 'shift' }); } this.shift--; }
     if (this.stomps > 0 && !this.pushing && --this.stompWait <= 0) { this.stomps--; this.pushing = 1; this.stompWait = C.STOMP_GAP; this.events.push({ type: 'stomp', left: this.stomps }); }
@@ -271,8 +272,13 @@ export class Board {
   }
 
   // A rival's power-up takes effect after its flight.
-  hitWith(kind) { this.hits.push({ kind, at: this.tick + C.POWER_FLIGHT_TICKS }); }
-  shove(rows) { this.shoves.push({ rows, at: this.tick + C.PUSH_DELAY_TICKS }); }
+  // own: it turned around and came back. gift: a bomb or pinball that switched sides, which helps.
+  // In order of arrival, whatever the order they became known in.
+  hitWith(kind, sent = this.tick, { own = false, gift = false } = {}) {
+    const hit = { kind, at: sent + C.POWER_FLIGHT_TICKS, own, gift }, i = this.hits.findIndex((q) => q.at > hit.at || (q.at === hit.at && q.own && !own));
+    this.hits.splice(i < 0 ? this.hits.length : i, 0, hit);
+  }
+  shove(rows, sent = this.tick) { this.shoves.push({ rows, at: sent + C.PUSH_DELAY_TICKS }); }
   takeHits() {
     while (this.shoves.length && this.tick >= this.shoves[0].at) {
       const { rows } = this.shoves.shift();
@@ -280,7 +286,8 @@ export class Board {
       this.events.push({ type: 'shoved', rows });
     }
     while (this.hits.length && this.tick >= this.hits[0].at) {
-      const { kind } = this.hits[0], name = C.POWERS[kind];
+      const { kind, gift } = this.hits[0], name = C.POWERS[kind];
+      if (gift) { this.hits.shift(); if (name === 'bomb') this.bomb(); else this.dropBall(); continue; }
       if (name === 'vine' && !this.growVine()) break; // no resting row to grab yet: wait for one
       this.hits.shift();
       if (name === 'freeze') this.freeze = C.FREEZE_TICKS;
@@ -677,6 +684,7 @@ export class Board {
     this.events.push({ type: 'overflow', left: this.lives, was, rise });
   }
 
+  // Without what is still on its way: online that may not be known yet. It shows as soon as it lands.
   hash(h) {
     const add = (v) => { h = Math.imul(h ^ (v | 0), 16777619); };
     for (const row of this.grid) for (const k of row) {
@@ -685,9 +693,9 @@ export class Board {
       else { add(k.c + k.s * 32 + k.t * 256 + k.ch * 65536); if (k.v) add(k.v); if (k.rock) add(7); if (k.goo) add(11); }
     }
     for (const v of [this.riseAcc, this.topTimer,
-      this.stop, this.raising, this.chain, this.points, this.rng.s, this.garbageRng.s, this.incoming.length, this.dead,
-      this.held ?? -1, this.freeze, this.surge, this.nextVine, this.push, this.pushing, this.shoves.length, this.hits.length, this.powerRng.s, this.powerIn, this.gray,
-      this.charge, this.rest, this.struck?.at ?? -1, this.nap, this.roll, this.shift, this.roar, this.steady, this.tricked, this.stomps, this.stompWait]) add(v);
+      this.stop, this.raising, this.chain, this.points, this.rng.s, this.garbageRng.s, this.dead,
+      this.held ?? -1, this.freeze, this.surge, this.nextVine, this.push, this.pushing, this.powerRng.s, this.powerIn, this.gray,
+      this.charge, this.rest, this.nap, this.roll, this.shift, this.roar, this.steady, this.tricked, this.stomps, this.stompWait]) add(v);
     if (this.ball) for (const v of Object.values(this.ball)) add(v);
     return h;
   }

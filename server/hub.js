@@ -19,9 +19,8 @@ export class Hub {
 
   // send(msg) delivers to this player; close() drops them. Returns the connection's events.
   connect(send, close) {
-    const c = { send, close, player: null, room: null, side: 0, look: null, lobby: null, ready: false, browsing: false, foe: null, rtt: 100 }; // rtt: milliseconds to them and back
+    const c = { send, close, player: null, room: null, side: 0, look: null, lobby: null, ready: false, browsing: false, foe: null };
     return {
-      ping: (ms) => { c.rtt = ms; },
       message: (m) => { if (unpack(m)) c.room?.input(c.side, m, Date.now()); else if (m && typeof m === 'object') this.receive(c, m); else close(); },
       closed: () => this.drop(c),
     };
@@ -36,6 +35,7 @@ export class Hub {
       return c.send({ t: 'welcome', token: c.player.token, rating: c.player.rating });
     }
     if (!c.player) return;
+    if (m.t === 'lag') return c.room?.lag(c.side, m.n);
     if (m.t === 'hash') return c.room?.hash(c.side, m.f, m.h);
     if (c.room) { if (m.t === 'leave') { const { room, side } = c; this.idle(c); room.leave(side); } return; }
     if (m.t === 'forget') { const { token } = c.player; this.store.forget(token); this.store.save(); return c.close(); } // Reset all game data
@@ -110,11 +110,11 @@ export class Hub {
         if (c.browsing) c.send(this.list(c));
       });
       if (l && this.lobbies.has(l.code)) this.tell(l);
-    }, Date.now(), [a.look.char, b.look.char], (a.rtt + b.rtt) / 2);
+    }, Date.now(), [a.look.char, b.look.char]);
     pair.forEach((c, i) => {
       c.room = room; c.side = i;
       const foe = pair[1 - i].player; c.foe = foe.token;
-      c.send({ t: 'start', seed, delay: room.delay, side: i, rated, chars: [a.look.char, b.look.char], wear: [a.look.wear, b.look.wear], opponent: foe.name, opponentRating: foe.rating });
+      c.send({ t: 'start', seed, side: i, rated, chars: [a.look.char, b.look.char], wear: [a.look.wear, b.look.wear], opponent: foe.name, opponentRating: foe.rating });
     });
   }
 

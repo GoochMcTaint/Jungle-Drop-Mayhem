@@ -2,7 +2,7 @@ import { Match } from '../src/core/match.js';
 import { abilitiesOf } from '../src/shared/abilities.js';
 import { BTN_MASK } from '../src/core/config.js';
 import { HASH_EVERY } from '../src/net/lockstep.js';
-import { delayFor, pack, unpack } from '../src/net/protocol.js';
+import { pack, unpack } from '../src/net/protocol.js';
 
 const MAX_LEAD = 600; // ticks one player may run ahead of the other
 export const STALL_MS = 10000;
@@ -10,12 +10,11 @@ export const STALL_MS = 10000;
 // Relays inputs between two players and plays the match itself, headless, so the
 // server decides the winner. A client cannot claim a win.
 export class Room {
-  constructor(seed, sendTo, onEnd, now, chars = [], trip = 0) {
+  constructor(seed, sendTo, onEnd, now, chars = []) {
     this.match = new Match(seed, { abilities: abilitiesOf(chars) });
     this.sendTo = sendTo;
     this.onEnd = onEnd;
-    this.delay = delayFor(trip);
-    this.inputs = [Array(this.delay).fill(0), Array(this.delay).fill(0)];
+    this.inputs = [[], []];
     this.hashes = new Map();
     this.lastSeen = [now, now];
     this.over = false;
@@ -41,6 +40,9 @@ export class Room {
   hash(side, f, h) {
     if (!this.over && this.hashes.has(f) && this.hashes.get(f) !== h) this.end('void', 'desync');
   }
+
+  // Lets the two find out who is ahead.
+  lag(side, n) { if (!this.over && Number.isInteger(n)) this.sendTo(1 - side, { t: 'lag', n }); }
 
   leave(side) { this.end(1 - side, 'left'); }
 

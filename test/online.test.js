@@ -165,12 +165,12 @@ test('buttons: the last ones are sent when the match is over, even when they do 
 });
 
 // Two sessions with a bot each, over a connection that takes trip + up to jitter ticks. played: did the own board move at once?
-function farApart(seed, trip, jitter, ticks, levels = ['easy', 'easy'], chars = ['pip', 'jinx']) {
+function farApart(seed, trip, jitter, ticks, levels = ['easy', 'easy'], chars = ['pip', 'jinx'], each = () => {}, gap = [0, 0]) {
   let now = 0, n = 7; const rnd = (k) => (n = (n * 1103515245 + 12345) & 0x7fffffff) % (k + 1), mail = [[], []], last = [0, 0], held = [0, 0], frozen = [0, 0];
-  const two = [0, 1].map((side) => new LockstepSession({ seed, side, chars, send: (x) => { last[side] = Math.max(last[side], now + trip + rnd(jitter)); mail[1 - side].push([last[side], x]); } }));
+  const two = [0, 1].map((side) => new LockstepSession({ seed, side, chars, send: (x) => { last[side] = Math.max(last[side], (now >= gap[0] && now < gap[1] ? gap[1] : now) + trip + rnd(jitter)); mail[1 - side].push([last[side], x]); } }));
   const bots = levels.map((l, i) => new Bot(l, i + 1)), hashes = [new Map(), new Map()];
   two.forEach((s, i) => { const send = s.send; s.send = (x) => { if (x.t === 'hash') hashes[i].set(x.f, x.h); send(x); }; });
-  for (now = 1; now <= ticks; now++) two.forEach((s, i) => {
+  for (now = 1; now <= ticks; now++, each(now, two)) two.forEach((s, i) => {
     while (mail[i].length && mail[i][0][0] <= now) { const [, x] = mail[i].shift(); if (x.t === 'in') s.remoteInput(x.f, x.b); if (x.t === 'lag') s.remoteLag(x.n); }
     if (i && now < 20) return; // one starts a little later
     const [me, them] = [s.match.at[i], s.match.at[1 - i]]; s.step(bots[i].update(s.match.boards[i]));
@@ -197,4 +197,20 @@ test('boards that advance one at a time end exactly like a match played in step,
     assert.deepEqual([a.match.winner, b.match.winner], [plain.winner, plain.winner], `seed ${seed}`); ends.push(plain.winner);
   }
   assert.ok(ends.filter((w) => w !== null).length > 6, `${ends}`);
+});
+
+test('after a second without connection the match is back at full speed, on both sides and both boards', () => {
+  for (const [trip, jitter] of [[3, 2], [6, 4], [4, 10]]) {
+    let from; farApart(5, trip, jitter, 3600, undefined, undefined, (now, two) => { const at = two.flatMap((s) => s.match.at); if (now === 2400) from = at; if (now === 3600) for (const [i, t] of at.entries()) assert.ok(t - from[i] > 1200 * 0.985, `${trip}: ${t - from[i]} of 1200`); }, [1500, 1560]);
+  }
+});
+
+test('the one who goes over the top hears that at once, however little is left to show of the other board', () => {
+  for (let had = 0; had < 9; had++) {
+    const s = new LockstepSession({ seed: 1, side: 0, send() {} }), m = s.match; for (let i = 0; i < 600; i++) { s.remoteInput(i + 1, 0); s.step(0); }
+    s.filling = true; s.reserve = 8; // saving up again after a gap
+    for (let i = 0; i < had; i++) s.step(0);
+    m.boards[0].dead = true; for (let f = s.inputs[1].length + 1; f <= m.at[0]; f++) s.remoteInput(f, 0); for (let i = 0; i < 20; i++) s.step(0);
+    assert.equal(m.winner, 1, `${had} ticks behind`);
+  }
 });

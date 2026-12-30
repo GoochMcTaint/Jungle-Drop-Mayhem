@@ -4,6 +4,8 @@
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /> <!-- the update button in Options -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" /> <!-- a lobby stays open while the app is minimized -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
   <!-- cleartext: a match server on the same network is reached over plain ws:// -->
   <application android:label="Jungle Drop" android:icon="@mipmap/icon" android:theme="@style/Game" android:hardwareAccelerated="true" android:usesCleartextTraffic="true" android:allowBackup="true">
     <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:launchMode="singleTask"
@@ -11,5 +13,8 @@
       <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
     </activity>
     <activity android:name=".Restart" android:exported="false" android:process=":restart" />
+    <service android:name=".Keep" android:exported="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the player's game lobby open while they send a friend its code" />
+    </service>
   </application>
 </manifest>

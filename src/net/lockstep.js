@@ -19,17 +19,19 @@ export class LockstepSession {
     this.hashes = [new Map(), new Map()];
     this.kept = 0; // a swap made while the board had to wait
     this.reserve = 3; this.filling = true; this.since = this.calm = 0; // the rival's buttons arrive unevenly: some are kept back
-    this.calls = 0; this.slip = 0; // ticks to let pass, because this side is ahead of the other
+    this.best = this.seen = -Infinity; // how far ahead of us the rival looked at best, lately and in the stretch before: a hiccup in the connection must not count
+    this.calls = 0; this.slip = this.settled = 0; // ticks to let pass, because this side is ahead of the other
   }
 
   // Call 60 times a second with the local buttons. Returns how many ticks were played, on either board.
   step(bits) {
     const m = this.match, me = this.side, them = 1 - me, theirs = this.inputs[them];
     if (m.winner !== null) return 0;
-    if (++this.calls % SYNC === 0) this.send({ t: 'lag', n: theirs.length - m.at[me] });
+    this.best = Math.max(this.best, theirs.length - m.at[me]);
+    if (++this.calls % SYNC === 0) { this.seen = this.best; this.best = -Infinity; this.send({ t: 'lag', n: this.seen }); }
     let ran = 0;
     if (!(bits & ~BTN.RAISE)) bits |= this.kept; else this.kept = 0;
-    const wait = this.slip > 0 && this.calls % 10 === 0;
+    const wait = this.slip > 0 && this.calls % 20 === 0;
     if (wait) this.slip--;
     if (!wait && !m.boards[me].dead && m.at[me] - m.at[them] < AHEAD) {
       this.kept = 0; this.inputs[me].push(bits); this.send({ t: 'in', f: this.inputs[me].length, b: bits });
@@ -39,7 +41,7 @@ export class LockstepSession {
     const lag = m.at[me] - m.at[them], more = Math.min(theirs.length, m.at[me]) - m.at[them], late = lag > AHEAD - 8;
     this.since++; this.calm++;
     if (more < 1 && lag > 0 && !this.filling) { this.filling = true; this.reserve = Math.min(8, this.reserve + 1); this.calm = 0; }
-    if (more > this.reserve || late) this.filling = false;
+    if (more > this.reserve || late || m.boards[me].dead) this.filling = false; // over: nothing to save up for
     if (this.calm > CALM) { this.calm = 0; this.reserve = Math.max(2, this.reserve - 1); }
     let n = this.filling || more < 1 ? 0 : late ? Math.min(more, 3) : more > this.reserve + 2 && this.since > 6 ? 2 : 1;
     if (n > 1) this.since = 0;
@@ -73,7 +75,8 @@ export class LockstepSession {
   }
   // n: how far ahead of them we looked from over there. The trip takes equally long both ways, so the difference is who is ahead.
   remoteLag(n) {
-    const lead = (n - (this.inputs[1 - this.side].length - this.match.at[this.side])) / 2;
-    if (Number.isFinite(lead)) this.slip = lead > 2 ? Math.min(12, Math.floor(lead)) : 0;
+    const lead = (n - this.seen) / 2;
+    if (this.calls < this.settled || !(lead > 2 && lead < Infinity)) return;
+    this.slip = Math.min(12, Math.floor(lead)); this.settled = this.calls + this.slip * 20 + 2 * SYNC; // measured again once this has had its effect
   }
 }

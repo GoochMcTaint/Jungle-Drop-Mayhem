@@ -21,10 +21,17 @@ import { weirdport } from './weirdport.js';
 //   l: my lobby  { v, code, open, name, look, ready, guest: who is in it, score, n: matches played }
 //   j: the lobby I am in or asking for  { to, code, name, look, ready, ok: the match I am set for }
 //   o: host: about to start { to, code, n }          m: match { to, code, n, seed, chars, wear, names, timing }
-//   g: game { id, a: frames received, s: first frame, i: inputs in hex, h: [tick, hash], left }
+//   g: game { id, a: frames received, s: first frame, i: buttons and for how many frames, in turns, h: [tick, hash], left }
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const random = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 const text = (s, n) => String(s ?? '').trim().slice(0, n) || 'Player';
+// Hardly any frame has a new button, so a list of them is short when written as value, count, value, count.
+const runs = (list) => { const out = []; for (const b of list) if (out.at(-2) === b) out[out.length - 1]++; else out.push(b, 1); return out; };
+const unroll = (a) => {
+  const list = []; if (!Array.isArray(a)) return list;
+  for (let i = 0; i + 1 < a.length; i += 2) { const [b, n] = [a[i], a[i + 1]]; if (!Number.isInteger(b) || b < 0 || b > BTN_MASK || !Number.isInteger(n) || n < 1 || list.length + n > 4096) break; for (let k = 0; k < n; k++) list.push(b); }
+  return list;
+};
 export const JOIN_WAIT = 12000, GONE_WAIT = 6000, STALL_WAIT = 15000;
 
 export class RoomClient {
@@ -150,7 +157,7 @@ export class RoomClient {
   }
   publish() {
     const g = this.game;
-    this.say({ g: { id: g.id, a: g.got, s: g.first, i: g.out.map((b) => b.toString(16).padStart(4, '0')).join(''), h: g.h, n: g.n, ...(g.left && { left: true }) } });
+    this.say({ g: { id: g.id, a: g.got, s: g.first, i: runs(g.out), h: g.h, n: g.n, ...(g.left && { left: true }) } });
   }
 
   play(p) {
@@ -158,10 +165,9 @@ export class RoomClient {
     if (p) g.seen = now;
     if (r?.id === g.id) {
       // Everything they sent that we lack; repeats and gaps are skipped, and they resend until we confirm.
-      const s = r.s | 0, hex = typeof r.i === 'string' ? r.i : '';
-      for (let f = Math.max(s, g.got + 1); f - s < hex.length / 4; f++) {
-        const b = parseInt(hex.substr((f - s) * 4, 4), 16);
-        if (f !== g.got + 1 || !(b >= 0 && b <= BTN_MASK)) break;
+      const s = r.s | 0, list = unroll(r.i);
+      for (let f = Math.max(s, g.got + 1); f - s < list.length; f++) {
+        const b = list[f - s]; if (f !== g.got + 1) break;
         this.session.remoteInput(f, b); g.got = f; g.moved = now;
       }
       if (r.n !== g.n0) { g.n0 = r.n; this.session.remoteLag(r.n); }

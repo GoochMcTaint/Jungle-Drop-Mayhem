@@ -501,11 +501,12 @@ export function createApp() {
   const service = !server && LOBBY_SERVICE; // { game, key } from build.js, or null
   const direct = !!(globalThis.claude?.use || service); // players link up without a match server, see src/net/room.js
   let place = null; // the lobby the player is in, as the other side sees it too
+  const inLobby = (r) => { if (!place !== !r) globalThis.Droid?.lobby?.(!!r); place = r; }; // Android keeps the app awake for it, see Keep.java
   const myLook = () => ({ char: mine, wear, pic: picture, rank: progress.rank });
   const note = (t) => { $('netStatus').textContent = t; $('netStatus').hidden = !t; };
 
   function lobby() {
-    kind = 'player'; hero = mine; app.mode = 'menu'; app.match = null; show('lobby');
+    inLobby(null); kind = 'player'; hero = mine; app.mode = 'menu'; app.match = null; show('lobby');
     if (online?.live) return connected();
     offline(direct || server ? 'Connecting' : undefined); if (direct || server) connect(server);
   }
@@ -526,7 +527,7 @@ export function createApp() {
         welcome: (m) => { client.live = true; if (!room) save('token', m.token); if (app.screen === 'lobby') connected(); },
         lobbies: paintLobbies,
         room: (r) => {
-          const was = place; place = r;
+          const was = place; inLobby(r);
           if (!r) return app.screen === 'room' || choosing?.online ? lobby() : undefined;
           if (r.players[1 - r.side] && !was?.players[1 - was.side]) audio.play('bank', { chain: 3 }); else if (r.players[1 - r.side]?.ready && !was?.players[1 - was.side]?.ready) audio.play('bank', { chain: 1 });
           if (app.screen === 'lobby' || app.screen === 'waiting') showRoom(); else if (app.screen === 'room') paintRoom();
@@ -539,12 +540,12 @@ export function createApp() {
         closed: () => {
           const was = client.live; if (online === client) online = null;
           if (app.mode === 'online' && !serverResult) return finish('Connection lost', 'The match was not counted.');
-          place = null; if (['waiting', 'lobby', 'room'].includes(app.screen) || choosing?.online) { if (app.screen !== 'lobby') show('lobby'); offline(); }
+          inLobby(null); if (['waiting', 'lobby', 'room'].includes(app.screen) || choosing?.online) { if (app.screen !== 'lobby') show('lobby'); offline(); }
         },
       } });
     } catch { offline(); }
   }
-  function hangUp() { attempt++; online?.close(); online = place = null; }
+  function hangUp() { attempt++; online?.close(); online = null; inLobby(null); }
 
   function paintLobbies(list) {
     if (!list.length) { const p = document.createElement('p'); p.textContent = 'None right now. Open one and others will see it here.'; return $('lobbies').replaceChildren(p); }
@@ -581,7 +582,7 @@ export function createApp() {
   }
   $('roomReady').onclick = () => online?.ready(!place.players[place.side].ready);
   // Reports the other player's name and keeps the two apart from now on. It takes two presses.
-  function blockButton(id, name) { const b = $(id); b.hidden = !name || !online?.block; b.textContent = `Report and block ${name}`; b.onclick = () => { b.textContent = 'Press again to confirm'; b.onclick = () => { online?.block(); place = null; lobby(); note(`You will not meet ${name} again.`); }; }; }
+  function blockButton(id, name) { const b = $(id); b.hidden = !name || !online?.block; b.textContent = `Report and block ${name}`; b.onclick = () => { b.textContent = 'Press again to confirm'; b.onclick = () => { online?.block(); inLobby(null); lobby(); note(`You will not meet ${name} again.`); }; }; }
   $('roomInvite').onclick = () => online?.invite();
   $('roomPick').onclick = () => chooseHero(() => showRoom(), () => { online?.update(myLook()); showRoom(); }, true);
   // Nobody is ever passed off as a player: with no one around, a CPU is offered by that name.

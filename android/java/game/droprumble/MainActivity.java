@@ -78,11 +78,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String stuck() {
             String s = getPreferences(MODE_PRIVATE).getString("stuck", ""); getPreferences(MODE_PRIVATE).edit().remove("stuck").apply(); return s;
         }
+        // In a lobby, or no longer. Only the version from GitHub declares the service: elsewhere this does nothing.
+        @JavascriptInterface public void lobby(final boolean open) {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                Intent keep = new Intent(MainActivity.this, Keep.class);
+                try { if (open) startService(keep); else stopService(keep); } catch (RuntimeException e) { /* in the background already */ }
+            } });
+        }
         @JavascriptInterface public void exit() { runOnUiThread(new Runnable() { @Override public void run() { finishAndRemoveTask(); } }); }
     }
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); extras.onIntent(i); }
-    @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { stopService(new Intent(this, Keep.class)); web.destroy(); super.onDestroy(); }
 
     @Override public void onBackPressed() {
         web.evaluateJavascript("globalThis.goBack ? goBack() : false", new ValueCallback<String>() {

@@ -1,5 +1,5 @@
 import { LockstepSession } from './lockstep.js';
-import { PROTOCOL } from './protocol.js';
+import { PROTOCOL, BATCH, pack, unpack } from './protocol.js';
 
 // One player's link to the match server. Works in the browser, Electron and Node 22+.
 // on: { welcome, lobbies(list), room(state, or null once it is closed), status(text), error(text), start(session, info), end(result), closed }
@@ -27,7 +27,14 @@ export class OnlineClient {
   block() { this.send({ t: 'block' }); } // whoever is in the lobby, or was in the last match
   close() { this.on = {}; this.ws.close(); }
 
+  // The session's messages: buttons are saved up and sent a few ticks at a time.
+  relay(x) {
+    if (x.t !== 'in') return this.send(x);
+    this.out.push(x.b); if (this.out.length >= BATCH) { this.send(pack(this.out)); this.out = []; }
+  }
+
   receive(m) {
+    const list = unpack(m); if (list) { const s = this.session; if (s) for (const b of list) s.remoteInput(s.inputs[1 - s.side].length + 1, b); return; }
     switch (m.t) {
       case 'welcome': this.rating = m.rating; this.on.welcome?.(m); break;
       case 'lobbies': this.on.lobbies?.(m.list); break;
@@ -35,10 +42,10 @@ export class OnlineClient {
       case 'error': this.on.error?.(m.text); break;
       case 'searching': this.on.status?.(`Looking for a player rated near ${m.rating} (within ${m.range})`); break;
       case 'start':
-        this.session = new LockstepSession({ seed: m.seed, side: m.side, chars: m.chars, send: (x) => this.send(x) });
+        this.out = [];
+        this.session = new LockstepSession({ seed: m.seed, side: m.side, delay: m.delay, chars: m.chars, send: (x) => this.relay(x) });
         this.on.start?.(this.session, m);
         break;
-      case 'in': this.session?.remoteInput(m.f, m.b); break;
       case 'end': this.on.end?.(m); break;
     }
   }

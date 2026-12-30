@@ -6,7 +6,7 @@ import { rate } from '../server/ratings.js';
 import { Room, STALL_MS } from '../server/room.js';
 import { startServer } from '../server/server.js';
 import { Hub } from '../server/hub.js';
-import { PROTOCOL } from '../src/net/protocol.js';
+import { PROTOCOL, pack, unpack, delayFor } from '../src/net/protocol.js';
 import { OnlineClient } from '../src/net/client.js';
 import { cleanName } from '../server/names.js';
 import { RatingStore } from '../server/ratings.js';
@@ -32,10 +32,10 @@ test('room: ignores bad input, voids desyncs, forfeits stalls', () => {
   const ends = [];
   const room = () => new Room(1, () => {}, (w, r) => ends.push([w, r]), 0);
   let r = room();
-  r.input(0, 99, 1, 0); r.input(0, 5, 9999, 0); assert.equal(r.inputs[0].length, 4);
-  for (let f = 5; f <= 70; f++) { r.input(0, f, 0, 0); r.input(1, f, 0, 0); }
+  for (const bad of [0, -1, 33, 1.5, [], [9999], [0, -1], Array(33).fill(0), null, 'x', { t: 'in' }]) r.input(0, bad, 0); assert.equal(r.inputs[0].length, 5);
+  for (let f = 0; f < 22; f++) { r.input(0, 3, 0); r.input(1, [0, 0, 0], 0); }
   r.hash(0, 60, 123);
-  r = room(); r.input(0, 5, 0, STALL_MS); r.checkStall(STALL_MS);
+  r = room(); r.input(0, 1, STALL_MS); r.checkStall(STALL_MS);
   r = room(); r.leave(0);
   assert.deepEqual(ends, [['void', 'desync'], [0, 'stalled'], [1, 'left']]);
 });
@@ -146,4 +146,9 @@ test('a reset erases the player from the server', () => {
   const hub = new Hub(), a = hub.connect((m) => { if (m.t === 'welcome') token = m.token; }, () => a.closed()); let token;
   a.message({ t: 'hello', v: PROTOCOL, name: 'Ann' }); hub.store.players.get(token).games = 3; a.message({ t: 'forget' });
   assert.equal(hub.store.players.size, 0); assert.equal(hub.online.size, 0);
+});
+
+test('buttons: idle ticks travel as a count, and slow connections get more time', () => {
+  assert.equal(pack([0, 0, 0]), 3); assert.deepEqual(unpack(3), [0, 0, 0]); assert.deepEqual(unpack(pack([0, 65, 0])), [0, 65, 0]);
+  assert.equal(delayFor(0), 5); assert.ok(delayFor(100) * 1000 / 60 > 100); assert.equal(delayFor(5000), 20);
 });

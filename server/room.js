@@ -1,7 +1,8 @@
 import { Match } from '../src/core/match.js';
 import { abilitiesOf } from '../src/shared/abilities.js';
 import { BTN_MASK } from '../src/core/config.js';
-import { INPUT_DELAY, HASH_EVERY } from '../src/net/lockstep.js';
+import { HASH_EVERY } from '../src/net/lockstep.js';
+import { delayFor, pack, unpack } from '../src/net/protocol.js';
 
 const MAX_LEAD = 600; // ticks one player may run ahead of the other
 export const STALL_MS = 10000;
@@ -9,23 +10,25 @@ export const STALL_MS = 10000;
 // Relays inputs between two players and plays the match itself, headless, so the
 // server decides the winner. A client cannot claim a win.
 export class Room {
-  constructor(seed, sendTo, onEnd, now, chars = []) {
+  constructor(seed, sendTo, onEnd, now, chars = [], trip = 0) {
     this.match = new Match(seed, { abilities: abilitiesOf(chars) });
     this.sendTo = sendTo;
     this.onEnd = onEnd;
-    this.inputs = [Array(INPUT_DELAY).fill(0), Array(INPUT_DELAY).fill(0)];
+    this.delay = delayFor(trip);
+    this.inputs = [Array(this.delay).fill(0), Array(this.delay).fill(0)];
     this.hashes = new Map();
     this.lastSeen = [now, now];
     this.over = false;
   }
 
-  input(side, f, b, now) {
-    const q = this.inputs[side];
-    if (this.over || f !== q.length + 1 || !Number.isInteger(b) || b < 0 || b > BTN_MASK) return;
+  // msg: buttons for the next few ticks, see protocol.js
+  input(side, msg, now) {
+    const q = this.inputs[side], list = unpack(msg);
+    if (this.over || !list || list.some((b) => !Number.isInteger(b) || b < 0 || b > BTN_MASK)) return;
     if (q.length - this.match.tick > MAX_LEAD) return this.end(1 - side, 'flood');
-    q.push(b);
+    q.push(...list);
     this.lastSeen[side] = now;
-    this.sendTo(1 - side, { t: 'in', f, b });
+    this.sendTo(1 - side, pack(list));
     const m = this.match;
     while (m.winner === null && m.tick < Math.min(this.inputs[0].length, this.inputs[1].length)) {
       m.step(this.inputs[0][m.tick], this.inputs[1][m.tick]);

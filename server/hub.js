@@ -1,7 +1,7 @@
 import { Matchmaker } from './matchmaking.js';
 import { RatingStore, rate, apart } from './ratings.js';
 import { Room } from './room.js';
-import { PROTOCOL } from '../src/net/protocol.js';
+import { PROTOCOL, unpack } from '../src/net/protocol.js';
 import { cleanLook } from '../src/net/look.js';
 
 const CODE = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // no I, L or O
@@ -17,11 +17,12 @@ export class Hub {
     this.lobbies = new Map(); // code -> { code, open, seats: [host, guest or null], score }
   }
 
-  // send(msg) delivers to this player; close() drops them. Returns the connection's two events.
+  // send(msg) delivers to this player; close() drops them. Returns the connection's events.
   connect(send, close) {
-    const c = { send, close, player: null, room: null, side: 0, look: null, lobby: null, ready: false, browsing: false, foe: null };
+    const c = { send, close, player: null, room: null, side: 0, look: null, lobby: null, ready: false, browsing: false, foe: null, rtt: 100 }; // rtt: milliseconds to them and back
     return {
-      message: (m) => { if (m && typeof m === 'object') this.receive(c, m); else close(); },
+      ping: (ms) => { c.rtt = ms; },
+      message: (m) => { if (unpack(m)) c.room?.input(c.side, m, Date.now()); else if (m && typeof m === 'object') this.receive(c, m); else close(); },
       closed: () => this.drop(c),
     };
   }
@@ -35,7 +36,6 @@ export class Hub {
       return c.send({ t: 'welcome', token: c.player.token, rating: c.player.rating });
     }
     if (!c.player) return;
-    if (m.t === 'in') return c.room?.input(c.side, m.f, m.b, Date.now());
     if (m.t === 'hash') return c.room?.hash(c.side, m.f, m.h);
     if (c.room) { if (m.t === 'leave') { const { room, side } = c; this.idle(c); room.leave(side); } return; }
     if (m.t === 'forget') { const { token } = c.player; this.store.forget(token); this.store.save(); return c.close(); } // Reset all game data
@@ -110,11 +110,11 @@ export class Hub {
         if (c.browsing) c.send(this.list(c));
       });
       if (l && this.lobbies.has(l.code)) this.tell(l);
-    }, Date.now(), [a.look.char, b.look.char]);
+    }, Date.now(), [a.look.char, b.look.char], (a.rtt + b.rtt) / 2);
     pair.forEach((c, i) => {
       c.room = room; c.side = i;
       const foe = pair[1 - i].player; c.foe = foe.token;
-      c.send({ t: 'start', seed, side: i, rated, chars: [a.look.char, b.look.char], wear: [a.look.wear, b.look.wear], opponent: foe.name, opponentRating: foe.rating });
+      c.send({ t: 'start', seed, delay: room.delay, side: i, rated, chars: [a.look.char, b.look.char], wear: [a.look.wear, b.look.wear], opponent: foe.name, opponentRating: foe.rating });
     });
   }
 
@@ -124,7 +124,7 @@ export class Hub {
       const a = this.online.get(x), b = this.online.get(y);
       if (a && b) this.start(a, b, true);
     }
-    for (const q of this.maker.queue) this.online.get(q.id)?.send({ t: 'searching', rating: q.rating, range: this.maker.range(q, now) });
+    for (const q of this.maker.queue) if (this.maker.range(q, now) >= (q.told ? Math.min(600, q.told * 2) : 0) && q.told !== 600 && (q.told = this.maker.range(q, now))) this.online.get(q.id)?.send({ t: 'searching', rating: q.rating, range: q.told });
     for (const c of this.online.values()) c.room?.checkStall(now);
   }
 }

@@ -6,7 +6,7 @@ import { PROTOCOL } from './protocol.js';
 // WebRTC, so each can see the other's internet address, and the lobby page says so.
 //
 // There is no public list: people meet by code, and the service makes the code.
-const URL_ = 'wss://lobby.weirdport.com', LINK_WAIT = 15000, PACE = 20; // PACE: milliseconds between messages, so a busy moment is one message
+const URL_ = 'wss://lobby.weirdport.com', LINK_WAIT = 15000, PACE = 10; // PACE: milliseconds between messages, so a busy moment is one message
 export const WHY = {
   no_room: 'No open lobby has that code.', other_build: 'One of you has an older version of the game. Update both and try again.', full: 'That lobby is full.', refused: 'That lobby is full.',
   host_left: 'The host closed the lobby.', expired: 'That lobby is no longer open.', slow_down: 'Too many tries. Wait a moment and try again.', unknown_game: 'This version can no longer play online. Please update the game.',

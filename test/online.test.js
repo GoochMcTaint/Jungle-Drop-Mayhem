@@ -10,6 +10,7 @@ import { PROTOCOL, pack, unpack, delayFor } from '../src/net/protocol.js';
 import { OnlineClient } from '../src/net/client.js';
 import { cleanName } from '../server/names.js';
 import { RatingStore } from '../server/ratings.js';
+import { LockstepSession } from '../src/net/lockstep.js';
 import { Bot } from '../src/ai/bot.js';
 
 globalThis.WebSocket ??= WS; // Node 20
@@ -159,4 +160,21 @@ test('buttons: the last ones are sent when the match is over, even when they do 
   while (m.tick < 100) { s.remoteInput(s.inputs[1].length + 1, 0); s.step(0); }
   while (s.inputs[0].length % 3 !== 1) { s.remoteInput(s.inputs[1].length + 1, 0); s.step(0); } // one button waits for company
   const count = () => 5 + sent.reduce((n, x) => n + (unpack(x)?.length || 0), 0); m.winner === null && (m.winner = 1); s.done(); assert.equal(count(), s.inputs[0].length);
+});
+
+test('two players far apart: the match keeps its speed, does not stutter, and both see the same', () => {
+  for (const [trip, jitter] of [[1, 1], [5, 3], [9, 6]]) { // ticks
+    let now = 0, seed = 7; const rnd = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % (n + 1), mail = [[], []], last = [0, 0];
+    const two = [0, 1].map((side) => new LockstepSession({ seed: 3, side, delay: 6, chars: ['pip', 'jinx'], send: (x) => { if (x.t === 'in') { last[side] = Math.max(last[side], now + trip + rnd(jitter)); mail[1 - side].push([last[side], x]); } } }));
+    const bots = [new Bot('easy', 1), new Bot('easy', 2)]; let stops = 0;
+    for (now = 1; now <= 2400; now++) two.forEach((s, i) => {
+      while (mail[i].length && mail[i][0][0] <= now) { const [, x] = mail[i].shift(); s.remoteInput(x.f, x.b); }
+      if (i && now < 20) return; // one starts a little later
+      const ran = s.step(bots[i].update(s.match.boards[i])); if (now > 900 && !ran && s.match.winner === null) stops++;
+    });
+    const [a, b] = two.map((s) => s.match.tick), end = two[0].match.winner !== null;
+    if (!end) assert.ok(Math.min(a, b) > 2400 * 0.96 && Math.max(a, b) <= 2400, `speed at ${trip}: ${a}, ${b}`); assert.ok(stops < 40, `stops at ${trip}: ${stops}`);
+    while (two[0].match.tick !== two[1].match.tick) { const s = two[0].match.tick < two[1].match.tick ? two[0] : two[1], m = s.match, t = m.tick; m.step(two[0].inputs[0][t], two[1].inputs[1][t]); }
+    assert.equal(two[0].match.hash(), two[1].match.hash());
+  }
 });

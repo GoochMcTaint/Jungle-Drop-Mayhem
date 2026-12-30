@@ -30,6 +30,7 @@ export class LockstepSession {
       ran++;
       if (m.tick % HASH_EVERY === 0) this.send({ t: 'hash', f: m.tick, h: m.hash() });
     }
+    if (m.winner !== null) this.done?.();
     return ran;
   }
 

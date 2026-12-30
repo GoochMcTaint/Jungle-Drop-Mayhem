@@ -498,7 +498,8 @@ export function createApp() {
 
   // ---- playing against people --------------------------------------------
   const query = new URLSearchParams(location.search).get('server'), server = query === 'self' ? location.origin.replace(/^http/, 'ws') : query || SERVER_URL;
-  const direct = !!globalThis.claude?.use; // players link up without a match server, see src/net/room.js
+  const service = !server && LOBBY_SERVICE; // { game, key } from build.js, or null
+  const direct = !!(globalThis.claude?.use || service); // players link up without a match server, see src/net/room.js
   let place = null; // the lobby the player is in, as the other side sees it too
   const myLook = () => ({ char: mine, wear, pic: picture, rank: progress.rank });
   const note = (t) => { $('netStatus').textContent = t; $('netStatus').hidden = !t; };
@@ -510,14 +511,14 @@ export function createApp() {
   }
   const lobbies = (on) => { for (const el of $('connected').querySelectorAll('#open,#openQuiet,#byCode :is(input,button)')) el.disabled = !on; };
   function offline(why = server ? 'Could not reach the online server. Check your internet connection.' : 'Online play is not open yet.') { lobbies(false); note(why); $('lobbies').replaceChildren(); $('quick').focus({ preventScroll: true }); fit(); }
-  function connected() { lobbies(true); note(direct ? 'Your friend needs this page open on their device too.' : ''); paintLobbies([]); online.browse(); $('open').focus({ preventScroll: true }); fit(); }
+  function connected() { lobbies(true); note(!online.listed && service ? 'Open a lobby and give a friend the code, or join with theirs. You two connect directly, so each can see the other’s internet address.' : direct ? 'Your friend needs this page open on their device too.' : ''); $('publicLobbies').hidden = $('open').hidden = !!service; if (service) $('openQuiet').textContent = 'Open a lobby'; $('code').maxLength = service ? 6 : 4; $('code').placeholder = service ? 'ABC234' : 'ABCD'; paintLobbies([]); online.browse(); $(service ? 'openQuiet' : 'open').focus({ preventScroll: true }); fit(); }
 
   let attempt = 0;
   async function connect(url) {
     hangUp();
     let client, room = null;
     if (direct) {
-      const mine = ++attempt; room = await findRoom(); if (mine !== attempt || app.screen !== 'lobby' || !room) return;
+      const mine = ++attempt; room = await findRoom(service); if (mine !== attempt || app.screen !== 'lobby' || !room) return;
     }
     const make = (o) => (room ? new RoomClient(room, o) : new OnlineClient(url, o));
     try {
@@ -530,7 +531,7 @@ export function createApp() {
           if (r.players[1 - r.side] && !was?.players[1 - was.side]) audio.play('bank', { chain: 3 }); else if (r.players[1 - r.side]?.ready && !was?.players[1 - was.side]?.ready) audio.play('bank', { chain: 1 });
           if (app.screen === 'lobby' || app.screen === 'waiting') showRoom(); else if (app.screen === 'room') paintRoom();
         },
-        joining: () => note('Joining'),
+        joining: () => note('Connecting'),
         status: (t) => { $('waitText').textContent = t; },
         error: (t) => { if (app.screen === 'waiting') show('lobby'); note(t); },
         start: startOnline,

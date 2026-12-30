@@ -69,3 +69,13 @@ test('separate lobbies with a directory, as on Steam', { timeout: 60000 }, async
   drive(a, 'hard'); drive(b, 0); await until(() => a.ends.length && b.ends.length, 50000); clearInterval(a.loop); clearInterval(b.loop); assert.equal(a.ends[0].winner, b.ends[0].winner);
   a.c.close(); b.c.close();
 });
+
+test('lobbies found only by code: the service makes the code, and says why someone cannot come in', async () => {
+  const seat = fakeRoom(8), link = (id, open, enter) => ({ ...seat(id), listed: false, directory: { open, enter, leave() {}, list: async () => [] } });
+  const a = player(link('a', async () => 'K7M2QX'), 'Ann'), b = player(link('b', async () => null, async (c) => (c === 'K7M2QX' ? true : 'That lobby is full.')), 'Bo'); await until(() => a.ready && b.ready);
+  b.c.openLobby(look('pip')); await until(() => b.errors.length); assert.match(b.errors[0], /online service/);
+  a.c.openLobby(look('pip')); await until(() => a.code); assert.equal(a.code, 'K7M2QX'); assert.equal(a.room.open, false, 'never public');
+  b.c.join('nope', look('jinx')); await until(() => b.errors.length === 2); assert.match(b.errors[1], /full/);
+  b.c.join('k7m2qx', look('jinx')); await until(() => b.room && a.room.players[1]); assert.equal(a.room.players[1].name, 'Bo');
+  a.c.close(); b.c.close();
+});

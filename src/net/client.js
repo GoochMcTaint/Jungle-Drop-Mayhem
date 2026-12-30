@@ -30,8 +30,9 @@ export class OnlineClient {
   // The session's messages: buttons are saved up and sent a few ticks at a time.
   relay(x) {
     if (x.t !== 'in') return this.send(x);
-    this.out.push(x.b); if (this.out.length >= BATCH) { this.send(pack(this.out)); this.out = []; }
+    this.out.push(x.b); if (this.out.length >= BATCH) this.flush();
   }
+  flush() { if (this.out.length) this.send(pack(this.out)); this.out = []; }
 
   receive(m) {
     const list = unpack(m); if (list) { const s = this.session; if (s) for (const b of list) s.remoteInput(s.inputs[1 - s.side].length + 1, b); return; }
@@ -44,6 +45,7 @@ export class OnlineClient {
       case 'start':
         this.out = [];
         this.session = new LockstepSession({ seed: m.seed, side: m.side, delay: m.delay, chars: m.chars, send: (x) => this.relay(x) });
+        this.session.done = () => this.flush(); // the others need the last buttons to see how it ended
         this.on.start?.(this.session, m);
         break;
       case 'end': this.on.end?.(m); break;

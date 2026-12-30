@@ -209,6 +209,8 @@ The screens use one of two clients with the same methods and callbacks:
 
 - `src/net/client.js` talks to the match server. One computer runs `npm run server` and everyone connects to it on port 8080.
   A permanent address goes in `src/client/settings.js`. The lobby pages say "not open yet" until there is one.
+- `src/net/weirdport.js` lets two people play by code with no server of ours, for testing. It is only in builds made with `LOBBY_GAME`
+  and `LOBBY_KEY` set, and stands aside once `SERVER_URL` is set. The key must never be in this repository.
 - `src/net/room.js` links two players directly, with no server. It is what the claude.ai page uses.
 
 ### For a Steam release

@@ -4,16 +4,18 @@ import { PROTOCOL } from './protocol.js';
 import { canPlay } from '../shared/roster.js';
 import { cleanWear } from '../shared/items.js';
 import { cleanLook } from './look.js';
+import { weirdport } from './weirdport.js';
 
 // Lobbies and matches between players directly, with no match server. Same methods and callbacks as OnlineClient.
 //
 // room is the link between them, and the only thing that knows how they are connected:
 //   peers()            everyone in it: [{ peer, kind: 'viewer', sameTab: is it me, presence }]
 //   presence(patch)    merges into my own presence (null removes a key). The newest copy always reaches the others
-//   onPeers(f), onConnection(f), connected()
+//   onPeers(f), onConnection(f), connected(), and listed: false if lobbies can only be found by code
 // On the claude.ai page everybody with the page open shares one room, and lobbies are found in their presence. Where each
 // lobby is a room of its own, as on Steam, the link also has a directory: { open(info), enter(code), leave(), list() },
-// where list() resolves to [{ code, name, ...look }], and invite() if the platform can ask a friend in.
+// where open() may resolve to a code to use instead of ours, enter() to true or to why not, and list() to
+// [{ code, name, ...look }]. And invite() if the platform can ask a friend in.
 //
 // Presence:
 //   l: my lobby  { v, code, open, name, look, ready, guest: who is in it, score, n: matches played }
@@ -28,26 +30,28 @@ export const JOIN_WAIT = 12000, GONE_WAIT = 6000, STALL_WAIT = 15000;
 export class RoomClient {
   constructor(room, { name, on, now = () => Date.now() }) {
     Object.assign(this, { room, name: text(name, 16), on, now, rated: false, session: null, mine: null, in_: null, game: null });
-    this.me = null; this.lost = 0; this.shown = ''; this.told = '';
+    this.me = null; this.lost = 0; this.visit = 0; this.shown = ''; this.told = '';
     const dead = () => this.fail();
     this.stops = [room.onPeers(() => this.look(), dead), room.onConnection((up) => { this.lost = up ? 0 : this.now(); }, dead)];
     this.timer = setInterval(() => this.look(), 100);
   }
   say(patch) { this.room.presence(patch).catch(() => {}); }
+  get listed() { return this.room.listed !== false; }
   get invite() { return this.room.invite && (() => this.room.invite()); }
 
   browse() { this.shown = ''; this.listAt = 0; this.look(); }
   // mine: the lobby I host. in_: the one I am a guest in, or asking to join.
-  openLobby(look, open = true) {
-    this.leave();
-    this.mine = { v: PROTOCOL, code: Array.from({ length: 4 }, () => LETTERS[random(LETTERS.length)]).join(''), open, name: this.name, look: cleanLook(look), ready: false, guest: null, score: [0, 0], n: 0 };
-    this.room.directory?.open({ code: this.mine.code, open, name: this.name, v: PROTOCOL, ...this.mine.look });
+  async openLobby(look, open = true) {
+    this.leave(); const { listed, directory } = this.room, visit = ++this.visit; let code = null;
+    if (listed === false) { open = false; this.on.joining?.(); code = await directory.open(); if (visit !== this.visit) return; if (!code) return this.on.error?.('Could not reach the online service. Check your internet connection.'); }
+    this.mine = { v: PROTOCOL, code: code || Array.from({ length: 4 }, () => LETTERS[random(LETTERS.length)]).join(''), open, name: this.name, look: cleanLook(look), ready: false, guest: null, score: [0, 0], n: 0 };
+    if (!code) directory?.open({ code: this.mine.code, open, name: this.name, v: PROTOCOL, ...this.mine.look });
     this.host({});
   }
   host(patch) { Object.assign(this.mine, patch); this.say({ l: this.mine }); this.tell(); }
   async join(code, look) {
-    code = String(code).trim().toUpperCase(); const dir = this.room.directory;
-    if (dir && !(await dir.enter(code))) return this.on.error?.('No open lobby has that code.');
+    code = String(code).trim().toUpperCase(); const dir = this.room.directory, visit = ++this.visit;
+    if (dir) { this.on.joining?.(); const ok = await dir.enter(code); if (visit !== this.visit) return; if (ok !== true) return this.on.error?.(ok || 'No open lobby has that code.'); }
     const find = () => this.others().find((p) => p.presence.l?.code === code), host = find();
     if (!host && !dir) return this.on.error?.('No open lobby has that code. Your friend needs this page open with their lobby waiting.');
     if (host && host.presence.l.v !== PROTOCOL) return this.on.error?.('One of you has an older version of the game. Update both and try again.');
@@ -61,7 +65,7 @@ export class RoomClient {
   ready(on) { if (this.mine) this.host({ ready: !!on && !!this.mine.guest }); else if (this.in_?.seated) this.guest({ ready: !!on }); }
   leave() {
     if (this.game && !this.game.over) { this.game.left = true; this.publish(); }
-    if (this.mine || this.in_) this.room.directory?.leave();
+    this.visit++; if (this.mine || this.in_ || this.room.listed === false) this.room.directory?.leave();
     this.mine = this.in_ = this.starting = null; this.told = ''; this.say({ l: null, j: null, o: null });
   }
   close() { this.leave(); this.on = {}; this.stop(); }
@@ -177,8 +181,9 @@ export class RoomClient {
   }
 }
 
-// Resolves to the link players share here: the game platform's in the desktop app, the page's on claude.ai, or null.
-export async function findRoom() {
+// Resolves to the link players share here: the game platform's in the desktop app, the page's on claude.ai, the lobby service's where this was built for it
+// (service: { game, key }), or null.
+export async function findRoom(service) {
   if (globalThis.desktop?.room) return globalThis.desktop.room;
-  try { return (await globalThis.claude?.use?.('room')) || null; } catch { return null; }
+  try { return (await globalThis.claude?.use?.('room')) || (service ? weirdport(service) : null); } catch { return null; }
 }

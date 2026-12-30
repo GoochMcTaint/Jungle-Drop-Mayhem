@@ -152,3 +152,11 @@ test('buttons: idle ticks travel as a count, and slow connections get more time'
   assert.equal(pack([0, 0, 0]), 3); assert.deepEqual(unpack(3), [0, 0, 0]); assert.deepEqual(unpack(pack([0, 65, 0])), [0, 65, 0]);
   assert.equal(delayFor(0), 5); assert.ok(delayFor(100) * 1000 / 60 > 100); assert.equal(delayFor(5000), 20);
 });
+
+test('buttons: the last ones are sent when the match is over, even when they do not fill a message', () => {
+  const sent = [], c = new OnlineClient('', { on: {}, open: () => ({ readyState: 1, send: (x) => sent.push(JSON.parse(x)) }) });
+  c.receive({ t: 'start', seed: 1, side: 0, delay: 5, chars: ['pip', 'pip'] }); const s = c.session, m = s.match;
+  while (m.tick < 100) { s.remoteInput(s.inputs[1].length + 1, 0); s.step(0); }
+  while (s.inputs[0].length % 3 !== 1) { s.remoteInput(s.inputs[1].length + 1, 0); s.step(0); } // one button waits for company
+  const count = () => 5 + sent.reduce((n, x) => n + (unpack(x)?.length || 0), 0); m.winner === null && (m.winner = 1); s.done(); assert.equal(count(), s.inputs[0].length);
+});

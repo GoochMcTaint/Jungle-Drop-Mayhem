@@ -1,6 +1,8 @@
 # Runs the tests on every change, then builds the Steam Deck / Linux and Windows versions.
 # On main, the finished files become a release, which is where the game looks for updates. A new version number in
 # package.json makes a new release; pushing without one replaces the files of the current release.
+# The page inside comes from the released Android app, which is the same page with online play on: the key for that must not be
+# in this repository. So Android goes first. Until it has this version only the tests run: run this again afterwards.
 name: Build
 on:
   push:
@@ -14,14 +16,23 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs: { ready: "${{ steps.page.outputs.ready }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test
+      - id: page
+        run: |
+          git clone -q --depth 1 https://github.com/GoochMcTaint/Drop-Rumble-Download android-app
+          mkdir -p dist && unzip -p android-app/Drop-Rumble.apk assets/index.html > dist/jungle-drop-mayhem.html
+          if grep -qF "\"$(jq -r .version package.json)\"" dist/jungle-drop-mayhem.html; then echo ready=true >> "$GITHUB_OUTPUT"; else echo "::warning::The Android app is not at this version yet, so nothing is released"; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: page, path: dist/jungle-drop-mayhem.html, retention-days: 1 }
   app:
     needs: test
+    if: needs.test.outputs.ready
     strategy:
       matrix:
         include:
@@ -33,10 +44,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npm run build
-        env: # playing by code, see src/net/weirdport.js. Without the secret the game says online play is not open yet
-          LOBBY_GAME: ggkp1
-          LOBBY_KEY: ${{ secrets.LOBBY_KEY }}
+      - uses: actions/download-artifact@v4
+        with: { name: page, path: dist }
       - run: npx electron-builder ${{ matrix.args }} --publish never
       - uses: actions/upload-artifact@v4
         with:
@@ -55,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: files, merge-multiple: true }
+        with: { path: files, pattern: '{windows,steam-deck-linux}', merge-multiple: true }
       - run: |
           mv files/*.AppImage Jungle-Drop-Mayhem.AppImage; mv files/*.exe Jungle-Drop-Mayhem-Setup.exe
           for old in Stack-Clash Stack-Attack; do cp Jungle-Drop-Mayhem.AppImage $old.AppImage; done # installed copies look for the name the game had then
